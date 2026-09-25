@@ -6,8 +6,20 @@ export async function geocodeStop(query) {
     throw new Error("Please enter a location.");
   }
 
+  // Intelligently scope the query to Toronto/GTA to prevent global mis-matching
+  // while allowing custom localized or specific strings to pass through cleanly.
+  const lowerQuery = query.toLowerCase();
+  const localizedQuery = 
+    lowerQuery.includes("toronto") || 
+    lowerQuery.includes("ontario") || 
+    lowerQuery.includes("finch") || 
+    lowerQuery.includes("seneca") || 
+    lowerQuery.includes("station")
+      ? query
+      : `${query}, Toronto, ON`;
+
   const url = new URL(`${env.transitousBaseUrl}/v1/geocode`);
-  url.searchParams.set("text", query);
+  url.searchParams.set("text", localizedQuery);
 
   const response = await fetch(url, {
     headers: {
@@ -25,6 +37,30 @@ export async function geocodeStop(query) {
   const results = await response.json();
 
   if (!Array.isArray(results) || results.length === 0) {
+    // Fallback attempt with original query if the localized search yields nothing
+    if (localizedQuery !== query) {
+      const fallbackUrl = new URL(`${env.transitousBaseUrl}/v1/geocode`);
+      fallbackUrl.searchParams.set("text", query);
+      
+      const fallbackResponse = await fetch(fallbackUrl, {
+        headers: { "User-Agent": env.transitUserAgent },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (fallbackResponse.ok) {
+        const fallbackResults = await fallbackResponse.json();
+        if (Array.isArray(fallbackResults) && fallbackResults.length > 0) {
+          const bestMatch = fallbackResults[0];
+          return {
+            id: bestMatch.id,
+            name: bestMatch.name,
+            lat: bestMatch.lat,
+            lon: bestMatch.lon,
+          };
+        }
+      }
+    }
+
     throw new Error(`No location found for "${query}".`);
   }
 
