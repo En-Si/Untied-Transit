@@ -1,0 +1,29 @@
+{
+  "name": "united-transit-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nodemon src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test",
+    "db:check": "node src/scripts/check-db.js",
+    "migrate:up": "dotenv -e .env -- node-pg-migrate up -m migrations",
+    "migrate:down": "dotenv -e .env -- node-pg-migrate down -m migrations"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.2",
+    "express": "^5.1.0",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "dotenv-cli": "^10.0.0",
+    "node-pg-migrate": "^8.0.3",
+    "nodemon": "^3.1.10",
+    "supertest": "^7.1.4"
+  }
+}
