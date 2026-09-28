@@ -1,5 +1,9 @@
 import { Router } from "express";
-import { geocodeStop, planRoute } from "../services/routingService.js";
+import {
+  geocodeStop,
+  planRoute,
+  RoutingError,
+} from "../services/routingService.js";
 
 export const transitRouter = Router();
 
@@ -7,21 +11,31 @@ transitRouter.post("/plan", async (request, response) => {
   const { startingLocation, finalDestination, stops } = request.body ?? {};
 
   // Ensure both starting location and final destination are provided.
-  if (!startingLocation || !finalDestination) {
+  if (
+    typeof startingLocation !== "string" ||
+    startingLocation.trim() === "" ||
+    typeof finalDestination !== "string" ||
+    finalDestination.trim() === ""
+  ) {
     return response.status(400).json({
       status: "error",
+      errorCode: "INVALID_REQUEST",
       message: "Starting location and final destination are required.",
     });
   }
 
   try {
     // Check whether the frontend provided a valid intermediate stop and dynamic layover time.
-    const hasStops = Array.isArray(stops) && stops.length > 0 && stops[0].location?.trim() !== "";
+    const hasStops =
+      Array.isArray(stops) &&
+      stops.length > 0 &&
+      typeof stops[0]?.location === "string" &&
+      stops[0].location.trim() !== "";
 
     if (!hasStops) {
       // 1. Original single-leg route logic (remains completely unchanged to ensure 100% stability).
-      const from = await geocodeStop(startingLocation);
-      const to = await geocodeStop(finalDestination);
+      const from = await geocodeStop(startingLocation.trim());
+      const to = await geocodeStop(finalDestination.trim());
       const departureTime = new Date().toISOString();
 
       const itinerary = await planRoute(from, to, departureTime);
@@ -33,14 +47,22 @@ transitRouter.post("/plan", async (request, response) => {
     } else {
       // 2. Multi-stop route logic with dynamic layover time.
       const stopItem = stops[0];
-      const stopLocation = stopItem.location;
+      const stopLocation = stopItem.location.trim();
       // Retrieve the dynamic layover duration in minutes provided by the user; default to 0 if not specified.
-      const layoverMins = Number(stopItem.layoverDuration) || 0;
+      const layoverMins = Number(stopItem.layoverDuration ?? 0);
+
+      if (!Number.isFinite(layoverMins) || layoverMins < 0) {
+        return response.status(400).json({
+          status: "error",
+          errorCode: "INVALID_LAYOVER_DURATION",
+          message: "Layover duration must be zero or a positive number.",
+        });
+      }
 
       // Geocoding: Retrieve geographic coordinates for the starting location, intermediate stop, and final destination.
-      const from = await geocodeStop(startingLocation);
+      const from = await geocodeStop(startingLocation.trim());
       const stopCoord = await geocodeStop(stopLocation);
-      const to = await geocodeStop(finalDestination);
+      const to = await geocodeStop(finalDestination.trim());
 
       const initialDepartureTime = new Date().toISOString();
 
@@ -96,11 +118,24 @@ transitRouter.post("/plan", async (request, response) => {
       });
     }
   } catch (error) {
-    console.error("Transit route lookup failed:", error);
+    const status = error instanceof RoutingError ? error.httpStatus : 502;
+    const errorCode =
+      error instanceof RoutingError
+        ? error.code
+        : "ROUTING_PROVIDER_UNAVAILABLE";
+    const message =
+      error instanceof RoutingError
+        ? error.message
+        : "Transit route lookup failed.";
 
-    return response.status(502).json({
+    if (status >= 500) {
+      console.error("Transit route lookup failed:", error);
+    }
+
+    return response.status(status).json({
       status: "error",
-      message: "Transit route lookup failed.",
+      errorCode,
+      message,
     });
   }
 });

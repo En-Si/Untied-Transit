@@ -52,9 +52,29 @@ Minimal Express and PostgreSQL foundation for the United Transit API.
 
 The database health endpoint returns HTTP `503` when PostgreSQL is unavailable.
 
+## Transit route API
+
+`POST /api/transit/plan` returns one normalized public-transit route from
+Transitous.
+
+Example request:
+
+```json
+{
+  "startingLocation": "Seneca Newnham",
+  "finalDestination": "Union Station",
+  "stops": []
+}
+```
+
+The response includes total travel time, transfer count, and ordered route
+segments. Provider failures use stable error codes such as
+`LOCATION_NOT_FOUND`, `ROUTE_NOT_FOUND`, `ROUTING_TIMEOUT`, and
+`ROUTING_PROVIDER_ERROR`.
+
 ## Tests
 
-Run the Express health endpoint tests:
+Run the Express, database-health, and routing integration tests:
 
 ```sh
 npm test

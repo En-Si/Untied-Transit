@@ -1,88 +1,125 @@
 import { env } from "../config/env.js";
 
+export class RoutingError extends Error {
+  constructor(code, message, httpStatus = 502, options) {
+    super(message, options);
+    this.name = "RoutingError";
+    this.code = code;
+    this.httpStatus = httpStatus;
+  }
+}
+
+async function fetchTransitous(url, timeoutMs) {
+  let response;
+
+  try {
+    response = await fetch(url, {
+      headers: {
+        "User-Agent": env.transitUserAgent,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    if (error.name === "TimeoutError") {
+      throw new RoutingError(
+        "ROUTING_TIMEOUT",
+        "The routing provider did not respond in time.",
+        504,
+        { cause: error },
+      );
+    }
+
+    throw new RoutingError(
+      "ROUTING_PROVIDER_UNAVAILABLE",
+      "The routing provider is unavailable.",
+      502,
+      { cause: error },
+    );
+  }
+
+  if (!response.ok) {
+    throw new RoutingError(
+      "ROUTING_PROVIDER_ERROR",
+      `The routing provider returned status ${response.status}.`,
+    );
+  }
+
+  return response.json();
+}
+
 // Search Transitous for a location and return the best match.
 export async function geocodeStop(query) {
-  if (!query || typeof query !== "string") {
-    throw new Error("Please enter a location.");
+  if (typeof query !== "string" || query.trim() === "") {
+    throw new RoutingError(
+      "INVALID_LOCATION",
+      "Please enter a location.",
+      400,
+    );
   }
+
+  const trimmedQuery = query.trim();
 
   // Intelligently scope the query to Toronto/GTA to prevent global mis-matching
   // while allowing custom localized or specific strings to pass through cleanly.
-  const lowerQuery = query.toLowerCase();
+  const lowerQuery = trimmedQuery.toLowerCase();
   const localizedQuery = 
     lowerQuery.includes("toronto") || 
     lowerQuery.includes("ontario") || 
     lowerQuery.includes("finch") || 
     lowerQuery.includes("seneca") || 
     lowerQuery.includes("station")
-      ? query
-      : `${query}, Toronto, ON`;
+      ? trimmedQuery
+      : `${trimmedQuery}, Toronto, ON`;
 
   const url = new URL(`${env.transitousBaseUrl}/v1/geocode`);
   url.searchParams.set("text", localizedQuery);
 
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent": env.transitUserAgent,
-    },
-    signal: AbortSignal.timeout(10000),
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `Transitous geocode failed with status ${response.status}.`
-    );
-  }
-
-  const results = await response.json();
+  const results = await fetchTransitous(url, 10000);
 
   if (!Array.isArray(results) || results.length === 0) {
     // Fallback attempt with original query if the localized search yields nothing
-    if (localizedQuery !== query) {
+    if (localizedQuery !== trimmedQuery) {
       const fallbackUrl = new URL(`${env.transitousBaseUrl}/v1/geocode`);
-      fallbackUrl.searchParams.set("text", query);
-      
-      const fallbackResponse = await fetch(fallbackUrl, {
-        headers: { "User-Agent": env.transitUserAgent },
-        signal: AbortSignal.timeout(10000),
-      });
+      fallbackUrl.searchParams.set("text", trimmedQuery);
+      const fallbackResults = await fetchTransitous(fallbackUrl, 10000);
 
-      if (fallbackResponse.ok) {
-        const fallbackResults = await fallbackResponse.json();
-        if (Array.isArray(fallbackResults) && fallbackResults.length > 0) {
-          const bestMatch = fallbackResults[0];
-          return {
-            id: bestMatch.id,
-            name: bestMatch.name,
-            lat: bestMatch.lat,
-            lon: bestMatch.lon,
-          };
-        }
+      if (Array.isArray(fallbackResults) && fallbackResults.length > 0) {
+        return normalizeLocation(fallbackResults[0]);
       }
     }
 
-    throw new Error(`No location found for "${query}".`);
+    throw new RoutingError(
+      "LOCATION_NOT_FOUND",
+      `No location was found for "${trimmedQuery}".`,
+      404,
+    );
   }
 
   // For now, use the first result returned by Transitous.
-  const bestMatch = results[0];
-
-  return {
-    id: bestMatch.id,
-    name: bestMatch.name,
-    lat: bestMatch.lat,
-    lon: bestMatch.lon,
-  };
+  return normalizeLocation(results[0]);
 }
 
 // Get a transit route from the starting location to the destination.
 export async function planRoute(from, to, departureTime) {
-  if (!from?.lat || !from?.lon || !to?.lat || !to?.lon) {
-    throw new Error("Both locations need latitude and longitude.");
+  if (
+    !Number.isFinite(from?.lat) ||
+    !Number.isFinite(from?.lon) ||
+    !Number.isFinite(to?.lat) ||
+    !Number.isFinite(to?.lon)
+  ) {
+    throw new RoutingError(
+      "INVALID_COORDINATES",
+      "Both locations need valid latitude and longitude.",
+      400,
+    );
   }
 
   if (!departureTime) {
-    throw new Error("A departure time is required.");
+    throw new RoutingError(
+      "INVALID_DEPARTURE_TIME",
+      "A departure time is required.",
+      400,
+    );
   }
 
   const url = new URL(`${env.transitousBaseUrl}/v5/plan`);
@@ -91,24 +128,15 @@ export async function planRoute(from, to, departureTime) {
   url.searchParams.set("toPlace", `${to.lat},${to.lon}`);
   url.searchParams.set("time", departureTime);
 
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent": env.transitUserAgent,
-    },
-    signal: AbortSignal.timeout(15000),
-  });
-
-  if (!response.ok) {
-    throw new Error(
-      `Transitous route request failed with status ${response.status}.`
-    );
-  }
-
-  const data = await response.json();
+  const data = await fetchTransitous(url, 15000);
   const itineraries = data?.itineraries;
 
   if (!Array.isArray(itineraries) || itineraries.length === 0) {
-    throw new Error("No transit routes were found.");
+    throw new RoutingError(
+      "ROUTE_NOT_FOUND",
+      "No transit routes were found.",
+      404,
+    );
   }
 
   // Week 2 only needs one Start-to-Destination route, so we use the first itinerary.
@@ -136,12 +164,23 @@ function normalizeItinerary(itinerary, from, to) {
     ),
     transportType: getTransportType(leg),
     duration: formatDuration(leg.duration),
+    departureTime: leg.startTime ?? null,
+    arrivalTime: leg.endTime ?? null,
   }));
 
   return {
     totalTime: formatDuration(itinerary.duration),
     transfersCount,
     segments,
+  };
+}
+
+function normalizeLocation(location) {
+  return {
+    id: location.id,
+    name: location.name,
+    lat: Number(location.lat),
+    lon: Number(location.lon),
   };
 }
 
