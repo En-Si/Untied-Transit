@@ -95,11 +95,11 @@ export async function geocodeStop(query) {
     );
   }
 
-  // For now, use the first result returned by Transitous.
+  // Return the first result returned by Transitous.
   return normalizeLocation(results[0]);
 }
 
-// Get a transit route from the starting location to the destination.
+// Get transit route options from the starting location to the destination.
 export async function planRoute(from, to, departureTime) {
   if (
     !Number.isFinite(from?.lat) ||
@@ -139,11 +139,50 @@ export async function planRoute(from, to, departureTime) {
     );
   }
 
-  // Week 2 only needs one Start-to-Destination route, so we use the first itinerary.
-  return normalizeItinerary(itineraries[0], from, to);
+  // Strictly filter out long-distance coaches, international destinations, 
+  // and any unreasonable itineraries exceeding a 4-hour (240 minutes) duration.
+  const validItineraries = itineraries.filter((itinerary) => {
+    const legs = itinerary.legs ?? [];
+    
+    const hasLongDistance = legs.some((leg) => {
+      const mode = (leg.mode || "").toUpperCase();
+      const textToCheck = JSON.stringify(leg).toLowerCase();
+      return (
+        mode === "COACH" ||
+        textToCheck.includes("flixbus") ||
+        textToCheck.includes("greyhound") ||
+        textToCheck.includes("detroit") ||
+        textToCheck.includes("chicago") ||
+        textToCheck.includes("los angeles") ||
+        textToCheck.includes("usa")
+      );
+    });
+
+    const isTooLong = typeof itinerary.duration === "number" && itinerary.duration > 240 * 60;
+
+    return !hasLongDistance && !isTooLong;
+  });
+
+  // Strict check: if no valid local routes remain, throw 404 instead of returning international routes.
+  if (validItineraries.length === 0) {
+    throw new RoutingError(
+      "ROUTE_NOT_FOUND",
+      "No local Toronto transit routes were found between these locations.",
+      404,
+    );
+  }
+
+  // Return up to 3 different local route options with full segment details and schedule times.
+  const normalizedOptions = validItineraries.slice(0, 3).map((itinerary) => normalizeItinerary(itinerary, from, to));
+  
+  const primaryRoute = normalizedOptions[0];
+  return {
+    ...primaryRoute,
+    itineraries: normalizedOptions,
+  };
 }
 
-// Simplify the Transitous response so the frontend only gets the information it needs.
+// Simplify the Transitous response so the frontend gets multiple options, schedules, and leg times.
 function normalizeItinerary(itinerary, from, to) {
   const legs = itinerary.legs ?? [];
 
@@ -170,6 +209,8 @@ function normalizeItinerary(itinerary, from, to) {
 
   return {
     totalTime: formatDuration(itinerary.duration),
+    startTime: itinerary.startTime ?? null,
+    endTime: itinerary.endTime ?? null,
     transfersCount,
     segments,
   };
