@@ -3,6 +3,7 @@ import express from "express";
 
 import { healthRouter } from "./routes/health.js";
 import { transitRouter } from "./routes/transit.js"; 
+import { tripsRouter } from "./routes/trips.js";
 
 export const app = express();
 
@@ -12,6 +13,7 @@ app.use(express.json({ limit: "100kb" }));
 
 app.use("/api/health", healthRouter);
 app.use("/api/transit", transitRouter); 
+app.use("/api/trips", tripsRouter);
 
 app.use((_request, response) => {
   response.status(404).json({
