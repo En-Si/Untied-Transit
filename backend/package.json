@@ -7,6 +7,7 @@
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "test": "node --test",
+    "test:db": "dotenv -e .env -- node --test integration-tests/tripPersistence.integration.js",
     "db:check": "node src/scripts/check-db.js",
     "migrate:up": "dotenv -e .env -- node-pg-migrate up -m migrations",
     "migrate:down": "dotenv -e .env -- node-pg-migrate down -m migrations"
