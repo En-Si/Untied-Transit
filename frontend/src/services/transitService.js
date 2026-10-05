@@ -23,9 +23,12 @@ export async function calculateRoute(tripData) {
     const origin = tripData.startingLocation || "Starting Location";
     const destination = tripData.finalDestination || "Final Destination";
     
-    const intermediateStop = tripData.stops && tripData.stops.length > 0 && tripData.stops[0].trim() !== "" 
-      ? tripData.stops[0] 
-      : "Finch Station";
+    const intermediateStop =
+      tripData.stops &&
+      tripData.stops.length > 0 &&
+      tripData.stops[0]?.location?.trim() !== ""
+        ? tripData.stops[0].location
+        : "Finch Station";
 
     return {
       totalTime: "53 mins",

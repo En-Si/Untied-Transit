@@ -136,4 +136,292 @@ describe("POST /api/transit/plan", () => {
     assert.equal(response.body.errorCode, "ROUTE_NOT_FOUND");
     assert.equal(providerResponses.length, 0);
   });
+
+  it("routes through multiple intermediate stops with route options", async () => {
+  const providerResponses = [
+    // Geocode starting location
+    jsonResponse([
+      {
+        id: "start",
+        name: "Seneca Newnham",
+        lat: 43.7976,
+        lon: -79.3545,
+        country: "CA",
+      },
+    ]),
+
+    // Geocode Stop 1
+    jsonResponse([
+      {
+        id: "stop1",
+        name: "Union Station",
+        lat: 43.6452,
+        lon: -79.3806,
+        country: "CA",
+      },
+    ]),
+
+    // Geocode Stop 2
+    jsonResponse([
+      {
+        id: "stop2",
+        name: "Eaton Centre",
+        lat: 43.6544,
+        lon: -79.3807,
+        country: "CA",
+      },
+    ]),
+
+    // Geocode final destination
+    jsonResponse([
+      {
+        id: "destination",
+        name: "Yorkdale",
+        lat: 43.7255,
+        lon: -79.4521,
+        country: "CA",
+      },
+    ]),
+
+    // OPTION 1
+
+    // Seneca -> Union
+    jsonResponse({
+      itineraries: [
+        {
+          duration: 1800,
+          legs: [
+            {
+              mode: "BUS",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 1800,
+              routeShortName: "39",
+            },
+          ],
+        },
+        {
+          duration: 2100,
+          legs: [
+            {
+              mode: "BUS",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 2100,
+              routeShortName: "939",
+            },
+          ],
+        },
+      ],
+    }),
+
+    // Union -> Eaton Centre
+    jsonResponse({
+      itineraries: [
+        {
+          duration: 600,
+          legs: [
+            {
+              mode: "SUBWAY",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 600,
+              routeShortName: "1",
+            },
+          ],
+        },
+        {
+          duration: 900,
+          legs: [
+            {
+              mode: "BUS",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 900,
+              routeShortName: "97",
+            },
+          ],
+        },
+      ],
+    }),
+
+    // Eaton Centre -> Yorkdale
+    jsonResponse({
+      itineraries: [
+        {
+          duration: 1200,
+          legs: [
+            {
+              mode: "SUBWAY",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 1200,
+              routeShortName: "1",
+            },
+          ],
+        },
+        {
+          duration: 1500,
+          legs: [
+            {
+              mode: "BUS",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 1500,
+              routeShortName: "29",
+            },
+          ],
+        },
+      ],
+    }),
+
+    // OPTION 2 - The backend calls Transitous again while building the second complete multi-stop itinerary.
+
+    // Seneca -> Union
+    jsonResponse({
+      itineraries: [
+        {
+          duration: 1800,
+          legs: [
+            {
+              mode: "BUS",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 1800,
+              routeShortName: "39",
+            },
+          ],
+        },
+        {
+          duration: 2100,
+          legs: [
+            {
+              mode: "BUS",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 2100,
+              routeShortName: "939",
+            },
+          ],
+        },
+      ],
+    }),
+
+    // Union -> Eaton Centre
+    jsonResponse({
+      itineraries: [
+        {
+          duration: 600,
+          legs: [
+            {
+              mode: "SUBWAY",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 600,
+              routeShortName: "1",
+            },
+          ],
+        },
+        {
+          duration: 900,
+          legs: [
+            {
+              mode: "BUS",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 900,
+              routeShortName: "97",
+            },
+          ],
+        },
+      ],
+    }),
+
+    // Eaton Centre -> Yorkdale
+    jsonResponse({
+      itineraries: [
+        {
+          duration: 1200,
+          legs: [
+            {
+              mode: "SUBWAY",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 1200,
+              routeShortName: "1",
+            },
+          ],
+        },
+        {
+          duration: 1500,
+          legs: [
+            {
+              mode: "BUS",
+              from: { name: "START" },
+              to: { name: "END" },
+              duration: 1500,
+              routeShortName: "29",
+            },
+          ],
+        },
+      ],
+    }),
+  ];
+
+  globalThis.fetch = async () => providerResponses.shift();
+
+  const response = await request(app).post("/api/transit/plan").send({
+    startingLocation: "Seneca Newnham",
+    finalDestination: "Yorkdale",
+    stops: [
+      {
+        location: "Union Station",
+        layoverDuration: 15,
+      },
+      {
+        location: "Eaton Centre",
+        layoverDuration: 10,
+      },
+    ],
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.status, "ok");
+
+  // The backend should return two complete route options.
+  assert.equal(response.body.itineraries.length, 2);
+
+  // Option 1:
+  // 30 + 15 + 10 + 10 + 20 = 85 minutes
+  assert.equal(response.body.itineraries[0].totalTime, "85 mins");
+
+  // Option 2:
+  // 35 + 15 + 15 + 10 + 25 = 100 minutes
+  assert.equal(response.body.itineraries[1].totalTime, "100 mins");
+
+  // The primary response should still be Option 1.
+  assert.equal(response.body.totalTime, "85 mins");
+
+  // Both intermediate stops should appear as layovers.
+  const option1Layovers = response.body.itineraries[0].segments.filter(
+    (segment) => segment.transportType.includes("Layover")
+  );
+
+  assert.equal(option1Layovers.length, 2);
+  assert.equal(option1Layovers[0].from, "Union Station");
+  assert.equal(option1Layovers[1].from, "Eaton Centre");
+
+  // Verify that Option 2 actually used the second Transitous alternatives.
+  const option2TransportTypes =
+    response.body.itineraries[1].segments.map(
+      (segment) => segment.transportType
+    );
+
+  assert.ok(option2TransportTypes.includes("Bus 939"));
+  assert.ok(option2TransportTypes.includes("Bus 97"));
+  assert.ok(option2TransportTypes.includes("Bus 29"));
+
+  // Every mocked Transitous response should have been used.
+  assert.equal(providerResponses.length, 0);
+});
 });

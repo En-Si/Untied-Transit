@@ -59,17 +59,8 @@ export async function geocodeStop(query) {
 
   const trimmedQuery = query.trim();
 
-  // Intelligently scope the query to Toronto/GTA to prevent global mis-matching
-  // while allowing custom localized or specific strings to pass through cleanly.
-  const lowerQuery = trimmedQuery.toLowerCase();
-  const localizedQuery = 
-    lowerQuery.includes("toronto") || 
-    lowerQuery.includes("ontario") || 
-    lowerQuery.includes("finch") || 
-    lowerQuery.includes("seneca") || 
-    lowerQuery.includes("station")
-      ? trimmedQuery
-      : `${trimmedQuery}, Toronto, ON`;
+  // Intelligently scope the query to Toronto/GTA to prevent global mis-matching while allowing custom localized or specific strings to pass through cleanly.
+  const localizedQuery = trimmedQuery;
 
   const url = new URL(`${env.transitousBaseUrl}/v1/geocode`);
   url.searchParams.set("text", localizedQuery);
@@ -96,9 +87,10 @@ export async function geocodeStop(query) {
   }
 
   // Return the first result returned by Transitous.
-  return normalizeLocation(results[0]);
-}
+  const bestResult = findBestLocalResult(results);
+  return normalizeLocation(bestResult);
 
+}
 // Get transit route options from the starting location to the destination.
 export async function planRoute(from, to, departureTime) {
   if (
@@ -139,23 +131,14 @@ export async function planRoute(from, to, departureTime) {
     );
   }
 
-  // Strictly filter out long-distance coaches, international destinations, 
-  // and any unreasonable itineraries exceeding a 4-hour (240 minutes) duration.
+  // Strictly filter out long-distance coaches, international destinations, and any unreasonable itineraries exceeding a 4-hour (240 minutes) duration.
   const validItineraries = itineraries.filter((itinerary) => {
     const legs = itinerary.legs ?? [];
     
     const hasLongDistance = legs.some((leg) => {
       const mode = (leg.mode || "").toUpperCase();
-      const textToCheck = JSON.stringify(leg).toLowerCase();
-      return (
-        mode === "COACH" ||
-        textToCheck.includes("flixbus") ||
-        textToCheck.includes("greyhound") ||
-        textToCheck.includes("detroit") ||
-        textToCheck.includes("chicago") ||
-        textToCheck.includes("los angeles") ||
-        textToCheck.includes("usa")
-      );
+
+      return mode === "COACH";
     });
 
     const isTooLong = typeof itinerary.duration === "number" && itinerary.duration > 240 * 60;
@@ -214,6 +197,37 @@ function normalizeItinerary(itinerary, from, to) {
     transfersCount,
     segments,
   };
+}
+
+// Prefer Toronto/GTA results when Transitous returns places with the same name in different cities or countries.
+function findBestLocalResult(results) {
+  const torontoResult = results.find((result) =>
+    result.country === "CA" &&
+    result.areas?.some((area) =>
+      area.name?.toLowerCase().includes("toronto")
+    )
+  );
+
+  if (torontoResult) {
+    return torontoResult;
+  }
+
+  const ontarioResult = results.find((result) =>
+    result.country === "CA" &&
+    result.areas?.some((area) =>
+      area.name?.toLowerCase().includes("ontario")
+    )
+  );
+
+  if (ontarioResult) {
+    return ontarioResult;
+  }
+
+  const canadianResult = results.find(
+    (result) => result.country === "CA"
+  );
+
+  return canadianResult ?? results[0];
 }
 
 function normalizeLocation(location) {
