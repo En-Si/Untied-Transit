@@ -96,6 +96,19 @@ export default function TripResult({ result }) {
               // Format actual departure and arrival time range
               const timeRange = depTime && arrTime ? ` (${depTime} - ${arrTime})` : '';
 
+              // Automatically detect layover/stopover segments and find the next segment's departure time
+              let nextDepartureNotice = segment.nextVehicleInfo;
+              const modeLower = (segment.transportType || segment.mode || "").toLowerCase();
+              if (!nextDepartureNotice && (modeLower.includes("layover") || modeLower.includes("stopover"))) {
+                const nextSegment = segments[index + 1];
+                if (nextSegment && nextSegment.departureTime) {
+                  const nextDepFormatted = formatClockTime(nextSegment.departureTime);
+                  if (nextDepFormatted) {
+                    nextDepartureNotice = `Next vehicle departs / connects at: ${nextDepFormatted}`;
+                  }
+                }
+              }
+
               return (
                 <li key={index} className="segment-item" style={{ marginBottom: '12px', paddingBottom: '8px', borderBottom: '1px solid #edf2f7' }}>
                   <span className="transport-icon" style={{ marginRight: '8px', fontSize: '1.2em' }}>
@@ -114,9 +127,9 @@ export default function TripResult({ result }) {
                       )}
                     </p>
                     
-                    {segment.nextVehicleInfo && (
+                    {nextDepartureNotice && (
                       <p style={{ color: '#2b6cb0', fontWeight: 'bold', marginTop: '4px', fontSize: '0.95em' }}>
-                        🕒 {segment.nextVehicleInfo}
+                        🕒 {nextDepartureNotice}
                       </p>
                     )}
                   </div>

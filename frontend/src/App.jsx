@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import TripForm from './components/TripForm';
 import TripResult from './components/TripResult';
+import MapView from './components/MapView';
 import { calculateRoute } from './services/transitService';
 import './App.css';
 
@@ -42,6 +43,9 @@ function App() {
         {errorMessage && <p className="error-text" style={{ color: 'red' }}>{errorMessage}</p>}
         
         <TripResult result={tripResult} />
+        
+        {/* Map visualization component rendering route markers and polyline */}
+        <MapView result={tripResult} />
       </main>
     </div>
   );

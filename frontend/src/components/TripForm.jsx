@@ -21,6 +21,14 @@ export default function TripForm({ onSubmitTrip }) {
     setStops(newStops);
   };
 
+const handleLoadDefaultRoute = () => {
+    setStartLocation('Toronto Union Station');
+    setEndLocation('Toronto Pearson International Airport');
+    setStops([
+      { location: 'Toronto Eaton Centre', layoverDuration: 15 }
+    ]);
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
 
@@ -50,7 +58,7 @@ export default function TripForm({ onSubmitTrip }) {
         <label>Starting Location:</label>
         <input
           type="text"
-          placeholder="e.g., Seneca Polytechnic"
+          placeholder="e.g., Toronto Union Station"
           value={startLocation}
           onChange={(e) => setStartLocation(e.target.value)}
           required
@@ -94,14 +102,26 @@ export default function TripForm({ onSubmitTrip }) {
         <label>Final Destination:</label>
         <input
           type="text"
-          placeholder="e.g., Union Station"
+          placeholder="e.g., Toronto Pearson International Airport"
           value={endLocation}
           onChange={(e) => setEndLocation(e.target.value)}
           required
         />
       </div>
 
-      <button type="submit" className="submit-btn">Calculate Route</button>
+      <div className="button-group" style={{ display: 'flex', gap: '10px' }}>
+        <button type="submit" className="submit-btn" style={{ flex: 2 }}>
+          Calculate Route
+        </button>
+        <button 
+          type="button" 
+          className="default-route-btn" 
+          onClick={handleLoadDefaultRoute}
+          style={{ flex: 1, backgroundColor: '#5a6268', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
+        >
+          Load Default Route
+        </button>
+      </div>
     </form>
   );
 }
