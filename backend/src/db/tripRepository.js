@@ -21,9 +21,12 @@ export async function saveTrip(input, database = pool) {
         start_location,
         final_destination,
         total_time,
-        transfers_count
+        transfers_count,
+        selected_route_option,
+        start_time,
+        end_time
       )
-      VALUES ($1, $2, $3, $4, $5)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *`,
       [
         trip.deviceId,
@@ -31,6 +34,9 @@ export async function saveTrip(input, database = pool) {
         trip.finalDestination,
         trip.totalTime,
         trip.transfersCount,
+        trip.selectedRouteOption,
+        trip.startTime,
+        trip.endTime,
       ],
     );
 
@@ -42,11 +48,24 @@ export async function saveTrip(input, database = pool) {
           trip_id,
           stop_order,
           location,
-          layover_minutes
+          layover_minutes,
+          latitude,
+          longitude,
+          departure_time,
+          arrival_time
         )
-        VALUES ($1, $2, $3, $4)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING *`,
-        [tripResult.rows[0].id, index + 1, stop.location, stop.layoverMinutes],
+        [
+          tripResult.rows[0].id,
+          index + 1,
+          stop.location,
+          stop.layoverMinutes,
+          stop.latitude,
+          stop.longitude,
+          stop.departureTime,
+          stop.arrivalTime,
+        ],
       );
 
       savedStops.push(mapStopRow(stopResult.rows[0]));
@@ -76,10 +95,9 @@ export async function getTripById(tripId, database = pool) {
     );
   }
 
-  const tripResult = await database.query(
-    "SELECT * FROM trips WHERE id = $1",
-    [normalizedTripId],
-  );
+  const tripResult = await database.query("SELECT * FROM trips WHERE id = $1", [
+    normalizedTripId,
+  ]);
 
   if (tripResult.rows.length === 0) {
     return null;
@@ -106,6 +124,9 @@ function normalizeTripInput(input) {
     finalDestination,
     totalTime = null,
     transfersCount = 0,
+    selectedRouteOption = 1,
+    startTime = null,
+    endTime = null,
     stops = [],
   } = input ?? {};
 
@@ -116,10 +137,7 @@ function normalizeTripInput(input) {
     );
   }
 
-  if (
-    typeof finalDestination !== "string" ||
-    finalDestination.trim() === ""
-  ) {
+  if (typeof finalDestination !== "string" || finalDestination.trim() === "") {
     throw new TripDataError(
       "INVALID_FINAL_DESTINATION",
       "Final destination is required.",
@@ -127,10 +145,7 @@ function normalizeTripInput(input) {
   }
 
   if (deviceId !== null && typeof deviceId !== "string") {
-    throw new TripDataError(
-      "INVALID_DEVICE_ID",
-      "Device ID must be a string.",
-    );
+    throw new TripDataError("INVALID_DEVICE_ID", "Device ID must be a string.");
   }
 
   if (totalTime !== null && typeof totalTime !== "string") {
@@ -147,6 +162,13 @@ function normalizeTripInput(input) {
     );
   }
 
+  if (!Number.isInteger(selectedRouteOption) || selectedRouteOption < 1) {
+    throw new TripDataError(
+      "INVALID_ROUTE_OPTION",
+      "Selected route option must be an integer of 1 or greater.",
+    );
+  }
+
   if (!Array.isArray(stops)) {
     throw new TripDataError("INVALID_STOPS", "Stops must be an array.");
   }
@@ -157,6 +179,9 @@ function normalizeTripInput(input) {
     finalDestination: finalDestination.trim(),
     totalTime: totalTime?.trim() || null,
     transfersCount,
+    selectedRouteOption,
+    startTime: normalizeTimestamp(startTime, "INVALID_START_TIME", "Start time"),
+    endTime: normalizeTimestamp(endTime, "INVALID_END_TIME", "End time"),
     stops: stops.map(normalizeStop),
   };
 }
@@ -169,7 +194,9 @@ function normalizeStop(stop, index) {
     );
   }
 
-  const layoverMinutes = Number(stop.layoverMinutes ?? stop.layoverDuration ?? 0);
+  const layoverMinutes = Number(
+    stop.layoverMinutes ?? stop.layoverDuration ?? 0,
+  );
 
   if (!Number.isInteger(layoverMinutes) || layoverMinutes < 0) {
     throw new TripDataError(
@@ -178,10 +205,87 @@ function normalizeStop(stop, index) {
     );
   }
 
+  const latitude = normalizeOptionalCoordinate(
+    stop.latitude ?? stop.lat,
+    index,
+    "latitude",
+    -90,
+    90,
+  );
+  const longitude = normalizeOptionalCoordinate(
+    stop.longitude ?? stop.lon,
+    index,
+    "longitude",
+    -180,
+    180,
+  );
+
+  if ((latitude === null) !== (longitude === null)) {
+    throw new TripDataError(
+      "INVALID_COORDINATES",
+      `Stop ${index + 1} requires both latitude and longitude, or neither.`,
+    );
+  }
+
   return {
     location: stop.location.trim(),
     layoverMinutes,
+    latitude,
+    longitude,
+    departureTime: normalizeTimestamp(
+      stop.departureTime,
+      "INVALID_DEPARTURE_TIME",
+      `Stop ${index + 1} departure time`,
+    ),
+    arrivalTime: normalizeTimestamp(
+      stop.arrivalTime,
+      "INVALID_ARRIVAL_TIME",
+      `Stop ${index + 1} arrival time`,
+    ),
   };
+}
+
+function normalizeOptionalCoordinate(value, index, label, min, max) {
+  if (value === undefined || value === null || value === "") {
+    return null;
+  }
+
+  const coordinate = Number(value);
+
+  if (!Number.isFinite(coordinate) || coordinate < min || coordinate > max) {
+    throw new TripDataError(
+      "INVALID_COORDINATES",
+      `Stop ${index + 1} ${label} must be a number between ${min} and ${max}.`,
+    );
+  }
+
+  return coordinate;
+}
+
+function normalizeTimestamp(value, code, label) {
+  if (value === undefined || value === null || value === "") {
+    return null;
+  }
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) {
+      throw new TripDataError(code, `${label} is not a valid date.`);
+    }
+
+    return value.toISOString();
+  }
+
+  if (typeof value !== "string") {
+    throw new TripDataError(code, `${label} must be an ISO timestamp.`);
+  }
+
+  const parsed = new Date(value);
+
+  if (Number.isNaN(parsed.getTime())) {
+    throw new TripDataError(code, `${label} is not a valid ISO timestamp.`);
+  }
+
+  return parsed.toISOString();
 }
 
 function mapTripRow(row) {
@@ -192,6 +296,9 @@ function mapTripRow(row) {
     finalDestination: row.final_destination,
     totalTime: row.total_time,
     transfersCount: row.transfers_count,
+    selectedRouteOption: row.selected_route_option,
+    startTime: row.start_time,
+    endTime: row.end_time,
     createdAt: row.created_at,
   };
 }
@@ -203,5 +310,9 @@ function mapStopRow(row) {
     stopOrder: row.stop_order,
     location: row.location,
     layoverMinutes: row.layover_minutes,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    departureTime: row.departure_time,
+    arrivalTime: row.arrival_time,
   };
 }

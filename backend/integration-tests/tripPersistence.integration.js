@@ -7,7 +7,11 @@ import { app } from "../src/app.js";
 import { pool } from "../src/db/pool.js";
 import { saveTrip } from "../src/db/tripRepository.js";
 
-const testDeviceIds = ["integration-save", "integration-rollback"];
+const testDeviceIds = [
+  "integration-save",
+  "integration-rollback",
+  "integration-schema",
+];
 
 before(async () => {
   await removeTestTrips();
@@ -74,6 +78,71 @@ describe("trip persistence", () => {
       retrieveResponse.body.trip.stops.map((stop) => stop.location),
       ["Finch Station", "Eglinton Station"],
     );
+    assert.equal(retrieveResponse.body.trip.selectedRouteOption, 1);
+    assert.equal(retrieveResponse.body.trip.stops[0].latitude, null);
+    assert.equal(retrieveResponse.body.trip.stops[0].departureTime, null);
+  });
+
+  it("stores selected route option, clock times, and optional coordinates", async () => {
+    const createResponse = await request(app).post("/api/trips").send({
+      deviceId: "integration-schema",
+      startingLocation: "Seneca Newnham",
+      finalDestination: "Union Station",
+      totalTime: "62 mins",
+      transfersCount: 2,
+      selectedRouteOption: 2,
+      startTime: "2026-10-12T14:00:00.000Z",
+      endTime: "2026-10-12T15:02:00.000Z",
+      stops: [
+        {
+          location: "Finch Station",
+          layoverDuration: 10,
+          latitude: 43.7807,
+          longitude: -79.4153,
+          arrivalTime: "2026-10-12T14:18:00.000Z",
+          departureTime: "2026-10-12T14:28:00.000Z",
+        },
+        {
+          location: "Eglinton Station",
+          layoverDuration: 5,
+          lat: 43.7074,
+          lon: -79.3984,
+          arrivalTime: "2026-10-12T14:41:00.000Z",
+          departureTime: "2026-10-12T14:46:00.000Z",
+        },
+      ],
+    });
+
+    assert.equal(createResponse.status, 201);
+
+    const retrieveResponse = await request(app).get(
+      `/api/trips/${createResponse.body.trip.id}`,
+    );
+
+    assert.equal(retrieveResponse.status, 200);
+    assert.equal(retrieveResponse.body.trip.selectedRouteOption, 2);
+    assert.equal(
+      new Date(retrieveResponse.body.trip.startTime).toISOString(),
+      "2026-10-12T14:00:00.000Z",
+    );
+    assert.equal(
+      new Date(retrieveResponse.body.trip.endTime).toISOString(),
+      "2026-10-12T15:02:00.000Z",
+    );
+    assert.equal(retrieveResponse.body.trip.stops[0].stopOrder, 1);
+    assert.equal(retrieveResponse.body.trip.stops[0].layoverMinutes, 10);
+    assert.equal(retrieveResponse.body.trip.stops[0].latitude, 43.7807);
+    assert.equal(retrieveResponse.body.trip.stops[0].longitude, -79.4153);
+    assert.equal(
+      new Date(retrieveResponse.body.trip.stops[0].arrivalTime).toISOString(),
+      "2026-10-12T14:18:00.000Z",
+    );
+    assert.equal(
+      new Date(retrieveResponse.body.trip.stops[0].departureTime).toISOString(),
+      "2026-10-12T14:28:00.000Z",
+    );
+    assert.equal(retrieveResponse.body.trip.stops[1].latitude, 43.7074);
+    assert.equal(retrieveResponse.body.trip.stops[1].longitude, -79.3984);
   });
 
   it("rolls back the trip when a stop cannot be stored", async () => {
