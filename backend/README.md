@@ -75,7 +75,9 @@ segments. Provider failures use stable error codes such as
 ## Trip persistence API
 
 `POST /api/trips` stores one trip and its ordered intermediate stops in a
-single PostgreSQL transaction.
+single PostgreSQL transaction. Optional fields include the selected route
+option, overall clock times, per-stop arrival/departure times, and
+coordinates.
 
 ```json
 {
@@ -84,17 +86,24 @@ single PostgreSQL transaction.
   "finalDestination": "Union Station",
   "totalTime": "62 mins",
   "transfersCount": 2,
+  "selectedRouteOption": 1,
+  "startTime": "2026-10-12T14:00:00.000Z",
+  "endTime": "2026-10-12T15:02:00.000Z",
   "stops": [
     {
       "location": "Finch Station",
-      "layoverDuration": 10
+      "layoverDuration": 10,
+      "latitude": 43.7807,
+      "longitude": -79.4153,
+      "arrivalTime": "2026-10-12T14:18:00.000Z",
+      "departureTime": "2026-10-12T14:28:00.000Z"
     }
   ]
 }
 ```
 
 `GET /api/trips/:tripId` retrieves the trip and returns its stops ordered by
-`stopOrder`.
+`stopOrder`. Existing trips keep `selectedRouteOption = 1` after migration.
 
 ## Tests
 
