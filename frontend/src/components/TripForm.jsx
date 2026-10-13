@@ -1,127 +1,141 @@
-import React, { useState } from 'react';
+import React, { useState } from "react";
+import {
+  ActionIcon,
+  Button,
+  Group,
+  NumberInput,
+  Paper,
+  Stack,
+  Text,
+  Title,
+} from "@mantine/core";
+import { MapPin, Navigation, Plus, Route, Timer, Trash2 } from "lucide-react";
+import PlaceInput from "./PlaceInput";
 
-export default function TripForm({ onSubmitTrip }) {
-  const [startLocation, setStartLocation] = useState('');
-  const [endLocation, setEndLocation] = useState('');
-  
-  const [stops, setStops] = useState([{ location: '', layoverDuration: '' }]); 
+export default function TripForm({ onSubmitTrip, isLoading = false }) {
+  const [startLocation, setStartLocation] = useState("");
+  const [endLocation, setEndLocation] = useState("");
+  const [stops, setStops] = useState([{ location: "", layoverDuration: "" }]);
 
   const handleAddStop = () => {
-    setStops([...stops, { location: '', layoverDuration: '' }]);
+    setStops([...stops, { location: "", layoverDuration: "" }]);
   };
 
   const handleRemoveStop = (index) => {
-    const newStops = stops.filter((_, i) => i !== index);
-    setStops(newStops);
+    setStops(stops.filter((_, i) => i !== index));
   };
 
   const handleStopChange = (index, field, value) => {
-    const newStops = [...stops];
-    newStops[index][field] = value;
-    setStops(newStops);
+    const nextStops = [...stops];
+    nextStops[index][field] = value;
+    setStops(nextStops);
   };
 
-const handleLoadDefaultRoute = () => {
-    setStartLocation('Toronto Union Station');
-    setEndLocation('Toronto Pearson International Airport');
-    setStops([
-      { location: 'Toronto Eaton Centre', layoverDuration: 15 }
-    ]);
+  const handleLoadDefaultRoute = () => {
+    setStartLocation("Toronto Union Station");
+    setEndLocation("Toronto Pearson International Airport");
+    setStops([{ location: "Toronto Eaton Centre", layoverDuration: 15 }]);
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
+  const handleSubmit = (event) => {
+    event.preventDefault();
 
     const formattedStops = stops
-      .filter(stop => stop.location.trim() !== '')
-      .map(stop => ({
+      .filter((stop) => stop.location.trim() !== "")
+      .map((stop) => ({
         location: stop.location.trim(),
-        layoverDuration: stop.layoverDuration !== '' ? Number(stop.layoverDuration) : 0
+        layoverDuration:
+          stop.layoverDuration !== "" ? Number(stop.layoverDuration) : 0,
       }));
 
-    const tripData = {
-      startingLocation: startLocation, 
-      finalDestination: endLocation,  
-      stops: formattedStops, 
-    };
-
-    if (onSubmitTrip) {
-      onSubmitTrip(tripData);
-    }
+    onSubmitTrip?.({
+      startingLocation: startLocation,
+      finalDestination: endLocation,
+      stops: formattedStops,
+    });
   };
 
   return (
-    <form className="trip-form" onSubmit={handleSubmit}>
-      <h2>Plan Your Multi-Stop Trip</h2>
+    <Paper component="form" onSubmit={handleSubmit} p="lg" radius="lg" shadow="sm" withBorder>
+      <Stack gap="md">
+        <div>
+          <Title order={4}>Plan your trip</Title>
+          <Text size="sm" c="dimmed">
+            Add a start, optional stops, and a destination.
+          </Text>
+        </div>
 
-      <div className="form-group">
-        <label>Starting Location:</label>
-        <input
-          type="text"
+        <PlaceInput
+          label="Starting location"
           placeholder="e.g., Toronto Union Station"
+          leftSection={<Navigation size={16} />}
           value={startLocation}
-          onChange={(e) => setStartLocation(e.target.value)}
+          onChange={setStartLocation}
           required
         />
-      </div>
 
-      <div className="stops-section">
-        <label>Intermediate Stops & Layover Times (Optional):</label>
-        {stops.map((stop, index) => (
-          <div key={index} className="stop-item" style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
-            <input
-              type="text"
-              placeholder={`Stop ${index + 1} Location`}
-              value={stop.location}
-              onChange={(e) => handleStopChange(index, 'location', e.target.value)}
-              style={{ flex: 2 }}
-            />
-            <input
-              type="number"
-              placeholder="Layover (mins)"
-              value={stop.layoverDuration}
-              onChange={(e) => handleStopChange(index, 'layoverDuration', e.target.value)}
-              style={{ flex: 1 }}
-              min="0"
-            />
-            <button 
-              type="button" 
-              className="remove-btn" 
-              onClick={() => handleRemoveStop(index)}
-            >
-              Remove
-            </button>
-          </div>
-        ))}
-        <button type="button" className="add-btn" onClick={handleAddStop}>
-          + Add Stop
-        </button>
-      </div>
+        <Stack gap="xs">
+          <Text size="sm" fw={600}>
+            Intermediate stops
+          </Text>
+          {stops.map((stop, index) => (
+            <Group key={index} align="flex-end" wrap="nowrap">
+              <PlaceInput
+                style={{ flex: 2 }}
+                placeholder={`Stop ${index + 1} location`}
+                leftSection={<MapPin size={16} />}
+                value={stop.location}
+                onChange={(location) => handleStopChange(index, "location", location)}
+              />
+              <NumberInput
+                style={{ flex: 1 }}
+                placeholder="Layover"
+                min={0}
+                leftSection={<Timer size={16} />}
+                value={stop.layoverDuration}
+                onChange={(value) =>
+                  handleStopChange(index, "layoverDuration", value ?? "")
+                }
+              />
+              <ActionIcon
+                variant="light"
+                color="red"
+                size="lg"
+                aria-label={`Remove stop ${index + 1}`}
+                onClick={() => handleRemoveStop(index)}
+              >
+                <Trash2 size={16} />
+              </ActionIcon>
+            </Group>
+          ))}
+          <Button
+            type="button"
+            variant="light"
+            leftSection={<Plus size={16} />}
+            onClick={handleAddStop}
+          >
+            Add stop
+          </Button>
+        </Stack>
 
-      <div className="form-group">
-        <label>Final Destination:</label>
-        <input
-          type="text"
+        <PlaceInput
+          label="Final destination"
           placeholder="e.g., Toronto Pearson International Airport"
+          leftSection={<MapPin size={16} />}
           value={endLocation}
-          onChange={(e) => setEndLocation(e.target.value)}
+          onChange={setEndLocation}
           required
         />
-      </div>
 
-      <div className="button-group" style={{ display: 'flex', gap: '10px' }}>
-        <button type="submit" className="submit-btn" style={{ flex: 2 }}>
-          Calculate Route
-        </button>
-        <button 
-          type="button" 
-          className="default-route-btn" 
-          onClick={handleLoadDefaultRoute}
-          style={{ flex: 1, backgroundColor: '#5a6268', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
-        >
-          Load Default Route
-        </button>
-      </div>
-    </form>
+        <Group grow>
+          <Button type="submit" loading={isLoading} leftSection={<Route size={16} />}>
+            Calculate route
+          </Button>
+          <Button type="button" variant="default" onClick={handleLoadDefaultRoute}>
+            Load default
+          </Button>
+        </Group>
+      </Stack>
+    </Paper>
   );
 }

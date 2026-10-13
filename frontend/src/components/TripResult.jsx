@@ -1,144 +1,188 @@
-import React, { useState } from 'react';
-import './TripResult.css';
+import React, { useState } from "react";
+import {
+  Badge,
+  Group,
+  Paper,
+  SimpleGrid,
+  Stack,
+  Text,
+  ThemeIcon,
+  Timeline,
+  Title,
+  UnstyledButton,
+} from "@mantine/core";
+import { Bus, Clock3, Footprints, Timer, TrainFront } from "lucide-react";
 
-export default function TripResult({ result }) {
-  // State to switch between different route options (Option 1, Option 2, Option 3)
-  const [selectedOptionIndex, setSelectedOptionIndex] = useState(0);
+function formatClockTime(isoString) {
+  if (!isoString) return "";
+
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
+
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function transportMeta(transportType) {
+  const type = (transportType || "").toLowerCase();
+
+  if (type.includes("walk")) {
+    return { Icon: Footprints, color: "gray", label: "Walk" };
+  }
+  if (type.includes("subway") || type.includes("train")) {
+    return { Icon: TrainFront, color: "blue", label: "Transit" };
+  }
+  if (type.includes("layover") || type.includes("stopover")) {
+    return { Icon: Timer, color: "orange", label: "Layover" };
+  }
+
+  return { Icon: Bus, color: "red", label: "Bus" };
+}
+
+export default function TripResult({
+  result,
+  selectedOptionIndex = 0,
+  onSelectOption,
+}) {
+  const [localIndex, setLocalIndex] = useState(0);
+  const selectedIndex = onSelectOption ? selectedOptionIndex : localIndex;
 
   if (!result) {
     return (
-      <div className="trip-result placeholder">
-        <p>🗺️ Your route itinerary and transit details will appear here after calculation.</p>
-      </div>
+      <Paper mt="lg" p="xl" radius="lg" withBorder>
+        <Stack align="center" gap="xs">
+          <ThemeIcon size="lg" radius="xl" variant="light" color="red">
+            <Clock3 size={18} />
+          </ThemeIcon>
+          <Text fw={600}>Your itinerary will appear here</Text>
+          <Text size="sm" c="dimmed" ta="center">
+            Plan a trip to see clock times, transfers, and each leg.
+          </Text>
+        </Stack>
+      </Paper>
     );
   }
 
-  // Handle multiple route options: prioritize the itineraries array returned by the backend, fallback to single result
-  const itineraries = result.itineraries && result.itineraries.length > 0 
-    ? result.itineraries 
-    : [result];
-
-  const currentItinerary = itineraries[selectedOptionIndex] || result;
+  const itineraries =
+    result.itineraries && result.itineraries.length > 0
+      ? result.itineraries
+      : [result];
+  const currentItinerary = itineraries[selectedIndex] || result;
   const segments = currentItinerary.segments || currentItinerary.legs || [];
 
-  // Helper function: format ISO timestamps into readable local clock time (e.g., 10:41 AM)
-  const formatClockTime = (isoString) => {
-    if (!isoString) return '';
-    try {
-      const date = new Date(isoString);
-      if (isNaN(date.getTime())) return isoString; // Return as-is if already a short string
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch {
-      return isoString;
+  const selectOption = (index) => {
+    if (onSelectOption) {
+      onSelectOption(index);
+      return;
     }
-  };
-
-  // Helper function: return dynamic emojis based on the segment transport type or mode
-  const getTransportEmoji = (transportType) => {
-    const type = (transportType || "").toLowerCase();
-    
-    if (type.includes("walk")) {
-      return "🚶‍♂️"; // Walking
-    } else if (type.includes("bus")) {
-      return "🚌"; // Bus
-    } else if (type.includes("subway") || type.includes("train")) {
-      return "🚇"; // Subway / Train
-    } else if (type.includes("layover") || type.includes("stopover")) {
-      return "⏱️"; // Layover / Stopover
-    }
-    
-    return "🚌"; // Default fallback icon
+    setLocalIndex(index);
   };
 
   return (
-    <div className="trip-result">
-      <h3>Itinerary Results</h3>
-
-      {/* Multiple route option tabs selector */}
-      {itineraries.length > 1 && (
-        <div className="itinerary-options-tabs" style={{ marginBottom: '16px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {itineraries.map((_, index) => (
-            <button
-              key={index}
-              onClick={() => setSelectedOptionIndex(index)}
-              style={{
-                padding: '6px 14px',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e0',
-                background: selectedOptionIndex === index ? '#2b6cb0' : '#f7fafc',
-                color: selectedOptionIndex === index ? '#fff' : '#2d3748',
-                cursor: 'pointer',
-                fontWeight: 'bold',
-                transition: 'all 0.2s'
-              }}
-            >
-              Route Option {index + 1}
-            </button>
-          ))}
+    <Paper mt="lg" p="lg" radius="lg" shadow="sm" withBorder>
+      <Stack gap="md">
+        <div>
+          <Title order={4}>Itinerary</Title>
+          <Text size="sm" c="dimmed">
+            Compare route options, then follow the timeline.
+          </Text>
         </div>
-      )}
 
-      <p><strong>Total Estimated Time:</strong> {currentItinerary.totalTime || 'N/A'}</p>
-      
-      {currentItinerary.transfersCount !== undefined && (
-        <p><strong>Total Transfers:</strong> {currentItinerary.transfersCount}</p>
-      )}
+        {itineraries.length > 1 && (
+          <SimpleGrid cols={{ base: 1, sm: Math.min(itineraries.length, 3) }}>
+            {itineraries.map((itinerary, index) => {
+              const selected = selectedIndex === index;
 
-      <div className="legs-container">
-        <h4>Route Segments:</h4>
+              return (
+                <UnstyledButton key={index} onClick={() => selectOption(index)}>
+                  <Paper
+                    p="sm"
+                    radius="md"
+                    withBorder
+                    bg={selected ? "red.0" : "white"}
+                    style={{
+                      borderColor: selected ? "var(--mantine-color-red-6)" : undefined,
+                    }}
+                  >
+                    <Text size="sm" fw={700}>
+                      Option {index + 1}
+                    </Text>
+                    <Text size="lg" fw={700}>
+                      {itinerary.totalTime || "N/A"}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {itinerary.transfersCount ?? 0} transfers
+                    </Text>
+                  </Paper>
+                </UnstyledButton>
+              );
+            })}
+          </SimpleGrid>
+        )}
+
+        <Group gap="xs">
+          <Badge color="red" variant="light">
+            {currentItinerary.totalTime || "Time unavailable"}
+          </Badge>
+          {currentItinerary.transfersCount !== undefined && (
+            <Badge color="blue" variant="light">
+              {currentItinerary.transfersCount} transfers
+            </Badge>
+          )}
+        </Group>
+
         {segments.length === 0 ? (
-          <p className="no-segments">No detailed segments available.</p>
+          <Text c="dimmed">No detailed segments available.</Text>
         ) : (
-          <ul className="segments-list">
+          <Timeline active={segments.length} bulletSize={32} lineWidth={2}>
             {segments.map((segment, index) => {
-              const depTime = formatClockTime(segment.departureTime);
-              const arrTime = formatClockTime(segment.arrivalTime);
-              // Format actual departure and arrival time range
-              const timeRange = depTime && arrTime ? ` (${depTime} - ${arrTime})` : '';
-
-              // Automatically detect layover/stopover segments and find the next segment's departure time
+              const mode = segment.transportType || segment.mode || "Transit";
+              const { Icon, color } = transportMeta(mode);
+              const departure = formatClockTime(segment.departureTime);
+              const arrival = formatClockTime(segment.arrivalTime);
+              const modeLower = mode.toLowerCase();
               let nextDepartureNotice = segment.nextVehicleInfo;
-              const modeLower = (segment.transportType || segment.mode || "").toLowerCase();
-              if (!nextDepartureNotice && (modeLower.includes("layover") || modeLower.includes("stopover"))) {
-                const nextSegment = segments[index + 1];
-                if (nextSegment && nextSegment.departureTime) {
-                  const nextDepFormatted = formatClockTime(nextSegment.departureTime);
-                  if (nextDepFormatted) {
-                    nextDepartureNotice = `Next vehicle departs / connects at: ${nextDepFormatted}`;
-                  }
+
+              if (
+                !nextDepartureNotice &&
+                (modeLower.includes("layover") || modeLower.includes("stopover"))
+              ) {
+                const nextDeparture = formatClockTime(
+                  segments[index + 1]?.departureTime,
+                );
+                if (nextDeparture) {
+                  nextDepartureNotice = `Next vehicle departs at ${nextDeparture}`;
                 }
               }
 
               return (
-                <li key={index} className="segment-item" style={{ marginBottom: '12px', paddingBottom: '8px', borderBottom: '1px solid #edf2f7' }}>
-                  <span className="transport-icon" style={{ marginRight: '8px', fontSize: '1.2em' }}>
-                    {getTransportEmoji(segment.transportType || segment.mode)}
-                  </span>
-                  <div>
-                    <strong>{segment.from || 'Origin'}</strong> ➔ <strong>{segment.to || 'Destination'}</strong>
-                    <p style={{ margin: '4px 0' }}>
-                      Mode: {segment.transportType || segment.mode || 'Transit'} | 
-                      Duration: {segment.duration || 'N/A'}
-                      {/* Display exact schedule/clock times for each segment */}
-                      {timeRange && (
-                        <span style={{ color: '#2b6cb0', fontWeight: '600', marginLeft: '6px' }}>
-                          {timeRange}
-                        </span>
-                      )}
-                    </p>
-                    
-                    {nextDepartureNotice && (
-                      <p style={{ color: '#2b6cb0', fontWeight: 'bold', marginTop: '4px', fontSize: '0.95em' }}>
-                        🕒 {nextDepartureNotice}
-                      </p>
-                    )}
-                  </div>
-                </li>
+                <Timeline.Item
+                  key={index}
+                  color={color}
+                  bullet={
+                    <ThemeIcon color={color} size={32} radius="xl">
+                      <Icon size={16} />
+                    </ThemeIcon>
+                  }
+                  title={mode}
+                >
+                  <Text size="sm">
+                    {segment.from || "Origin"} → {segment.to || "Destination"}
+                  </Text>
+                  <Text size="sm" c="dimmed">
+                    {segment.duration || "Duration unavailable"}
+                    {departure && arrival ? ` · ${departure} – ${arrival}` : ""}
+                  </Text>
+                  {nextDepartureNotice && (
+                    <Text size="sm" c="blue" fw={600}>
+                      {nextDepartureNotice}
+                    </Text>
+                  )}
+                </Timeline.Item>
               );
             })}
-          </ul>
+          </Timeline>
         )}
-      </div>
-    </div>
+      </Stack>
+    </Paper>
   );
 }

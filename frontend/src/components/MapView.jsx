@@ -163,6 +163,77 @@ function getTransfersFromItinerary(itinerary) {
   return 0;
 }
 
+function geometryForItinerary(itinerary) {
+  const segments = itinerary?.segments || [];
+  const line = [];
+  const points = [];
+
+  segments.forEach((segment, index) => {
+    const coordinates = Array.isArray(segment.coordinates)
+      ? segment.coordinates.filter(
+          (point) =>
+            Array.isArray(point) &&
+            point.length === 2 &&
+            Number.isFinite(point[0]) &&
+            Number.isFinite(point[1]),
+        )
+      : [];
+
+    if (coordinates.length === 0) {
+      return;
+    }
+
+    coordinates.forEach((point) => {
+      const previous = line[line.length - 1];
+      if (!previous || previous[0] !== point[0] || previous[1] !== point[1]) {
+        line.push(point);
+      }
+    });
+
+    const fromName =
+      typeof segment.from === "string" ? segment.from : segment.from?.name;
+    const toName = typeof segment.to === "string" ? segment.to : segment.to?.name;
+    const transportType = String(segment.transportType || "").toLowerCase();
+    const isLayover =
+      transportType.includes("layover") || transportType.includes("stopover");
+
+    const nextSegment = segments[index + 1];
+    const nextTransport = String(nextSegment?.transportType || "").toLowerCase();
+    const nextIsLayover =
+      nextTransport.includes("layover") || nextTransport.includes("stopover");
+
+    if (index === 0 && fromName) {
+      points.push({ name: fromName, coords: coordinates[0], type: "origin" });
+    }
+
+    if (nextIsLayover) {
+      const stopName =
+        typeof nextSegment.from === "string" ? nextSegment.from : toName;
+      if (stopName) {
+        points.push({
+          name: stopName,
+          coords: coordinates[coordinates.length - 1],
+          type: "stop",
+        });
+      }
+    }
+
+    if (!isLayover && index === segments.length - 1 && toName) {
+      points.push({
+        name: toName,
+        coords: coordinates[coordinates.length - 1],
+        type: "destination",
+      });
+    }
+  });
+
+  if (line.length < 2) {
+    return null;
+  }
+
+  return { line, points };
+}
+
 export default function MapView({ result, selectedOptionIndex = 0 }) {
   const [resolvedItineraries, setResolvedItineraries] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -189,6 +260,21 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
       const processed = await Promise.all(
         itineraries.map(async (itinerary, optIdx) => {
           const segments = itinerary?.segments || itinerary?.legs || [];
+          const geometry = geometryForItinerary(itinerary);
+          const duration = extractMetric(itinerary, ['totalEstimatedTime', 'duration', 'time', 'totalTime']) ?? 'N/A';
+          const transfers = getTransfersFromItinerary(itinerary);
+
+          if (geometry) {
+            return {
+              optionIndex: optIdx,
+              duration,
+              transfers,
+              points: geometry.points,
+              line: geometry.line,
+              segmentSignature: "geometry",
+            };
+          }
+
           let rawPoints = [];
 
           if (segments.length > 0) {
@@ -227,11 +313,6 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
             })
           );
 
-          const duration = extractMetric(itinerary, ['totalEstimatedTime', 'duration', 'time', 'totalTime']) ?? 'N/A';
-          
-          // Use the universal transfer extractor
-          const transfers = getTransfersFromItinerary(itinerary);
-
           return {
             optionIndex: optIdx,
             duration,
@@ -242,7 +323,7 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
         })
       );
 
-      if (processed.length >= 2) {
+      if (processed.length >= 2 && !processed[0].line && !processed[1].line) {
         const sig0 = processed[0].segmentSignature;
         const sig1 = processed[1].segmentSignature;
         if (sig0 === sig1) {
@@ -280,7 +361,10 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
     );
   }
 
-  const allResolvedPoints = resolvedItineraries.flatMap(itin => itin.points);
+  const allResolvedPoints = resolvedItineraries.flatMap((itin) => [
+    ...itin.points,
+    ...(itin.line || []).map((coords) => ({ coords })),
+  ]);
   const centerCoord = allResolvedPoints[0]?.coords || [43.6532, -79.3832];
 
   const routeColors = ['#1a73e8', '#e8710a', '#9333ea', '#0d9488'];
@@ -302,7 +386,7 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
   const uniqueMarkers = Array.from(uniqueLocationsMap.values());
 
   return (
-    <div className="map-view-container" style={{ height: '450px', width: '100%', marginTop: '20px', borderRadius: '8px', overflow: 'hidden', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }}>
+    <div className="map-view-container" style={{ height: '100%', width: '100%', minHeight: '420px', marginTop: 0, borderRadius: '12px', overflow: 'hidden' }}>
       <MapContainer key={JSON.stringify(allResolvedPoints)} center={centerCoord} zoom={13} style={{ height: '100%', width: '100%' }}>
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
@@ -313,7 +397,9 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
 
         {resolvedItineraries.map((itin) => {
           const isSelected = itin.optionIndex === selectedOptionIndex;
-          const polylineCoords = itin.points.map(p => p.coords);
+          const polylineCoords = itin.line?.length > 1
+            ? itin.line
+            : itin.points.map((point) => point.coords);
           const color = routeColors[itin.optionIndex % routeColors.length];
 
           return (
