@@ -1,7 +1,30 @@
 import { Router } from "express";
-import {geocodeStop, planRoute, RoutingError,} from "../services/routingService.js";
+import {
+  geocodeStop,
+  planRoute,
+  RoutingError,
+  searchLocations,
+} from "../services/routingService.js";
 
 export const transitRouter = Router();
+
+transitRouter.get("/suggest", async (request, response) => {
+  const query = request.query.q;
+
+  if (typeof query !== "string" || query.trim().length < 2) {
+    return response.json({ suggestions: [] });
+  }
+
+  try {
+    const suggestions = await searchLocations(query);
+
+    return response.json({ suggestions });
+  } catch (error) {
+    console.error("Location suggestion lookup failed:", error);
+
+    return response.json({ suggestions: [] });
+  }
+});
 
 transitRouter.post("/plan", async (request, response) => {
   const { startingLocation, finalDestination, stops } = request.body ?? {};
