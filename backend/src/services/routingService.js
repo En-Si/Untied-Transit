@@ -188,6 +188,7 @@ function normalizeItinerary(itinerary, from, to) {
     duration: formatDuration(leg.duration),
     departureTime: leg.startTime ?? null,
     arrivalTime: leg.endTime ?? null,
+    coordinates: routeCoordinates(leg),
   }));
 
   return {
@@ -228,6 +229,134 @@ function findBestLocalResult(results) {
   );
 
   return canadianResult ?? results[0];
+}
+
+export async function searchLocations(query) {
+  if (typeof query !== "string" || query.trim().length < 2) {
+    return [];
+  }
+
+  const url = new URL(`${env.transitousBaseUrl}/v1/geocode`);
+  url.searchParams.set("text", query.trim());
+  const results = await fetchTransitous(url, 8000);
+
+  if (!Array.isArray(results)) {
+    return [];
+  }
+
+  const suggestions = [...results]
+    .sort((left, right) => placeRank(left) - placeRank(right))
+    .map((location) => ({
+      name: location.name,
+      label: formatPlaceLabel(location),
+      lat: Number(location.lat),
+      lon: Number(location.lon),
+    }));
+  const seen = new Set();
+
+  return suggestions.filter((place) => {
+    if (seen.has(place.label)) {
+      return false;
+    }
+
+    seen.add(place.label);
+    return true;
+  }).slice(0, 6);
+}
+
+function placeRank(location) {
+  const areas = (location.areas ?? []).map((area) => area.name?.toLowerCase() ?? "");
+
+  if (location.country === "CA" && areas.some((name) => name.includes("toronto"))) {
+    return 0;
+  }
+
+  if (location.country === "CA" && areas.some((name) => name.includes("ontario"))) {
+    return 1;
+  }
+
+  if (location.country === "CA") {
+    return 2;
+  }
+
+  return 3;
+}
+
+function formatPlaceLabel(location) {
+  const area = (location.areas ?? [])
+    .map((item) => item.name)
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(", ");
+
+  return area ? `${location.name}, ${area}` : location.name;
+}
+
+function routeCoordinates(leg) {
+  const decoded = decodePolyline(leg.legGeometry?.points);
+
+  if (decoded.length > 0) {
+    return decoded;
+  }
+
+  const from = coordinatePair(leg.from);
+  const to = coordinatePair(leg.to);
+
+  return [from, to].filter(Boolean);
+}
+
+function coordinatePair(location) {
+  const latitude = Number(location?.lat);
+  const longitude = Number(location?.lon);
+
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    return null;
+  }
+
+  return [latitude, longitude];
+}
+
+function decodePolyline(encoded) {
+  if (typeof encoded !== "string" || encoded.length === 0) {
+    return [];
+  }
+
+  const coordinates = [];
+  let index = 0;
+  let latitude = 0;
+  let longitude = 0;
+
+  while (index < encoded.length) {
+    const latitudeChange = decodePolylineValue(encoded, index);
+    index = latitudeChange.index;
+    latitude += latitudeChange.value;
+
+    const longitudeChange = decodePolylineValue(encoded, index);
+    index = longitudeChange.index;
+    longitude += longitudeChange.value;
+
+    coordinates.push([latitude / 1e6, longitude / 1e6]);
+  }
+
+  return coordinates;
+}
+
+function decodePolylineValue(encoded, startIndex) {
+  let result = 0;
+  let shift = 0;
+  let index = startIndex;
+  let byte = 0;
+
+  do {
+    byte = encoded.charCodeAt(index) - 63;
+    index += 1;
+    result |= (byte & 0x1f) << shift;
+    shift += 5;
+  } while (byte >= 0x20 && index < encoded.length);
+
+  const value = result & 1 ? ~(result >> 1) : result >> 1;
+
+  return { index, value };
 }
 
 function normalizeLocation(location) {

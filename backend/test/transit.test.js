@@ -83,6 +83,7 @@ describe("POST /api/transit/plan", () => {
       duration: "30 mins",
       departureTime: "2026-09-28T14:00:00Z",
       arrivalTime: "2026-09-28T14:30:00Z",
+      coordinates: [],
     });
     assert.equal(providerResponses.length, 0);
   });
@@ -423,5 +424,29 @@ describe("POST /api/transit/plan", () => {
 
   // Every mocked Transitous response should have been used.
   assert.equal(providerResponses.length, 0);
+});
+
+it("returns location suggestions", async () => {
+  globalThis.fetch = async () =>
+    jsonResponse([
+      {
+        name: "Union Station",
+        lat: 43.6453,
+        lon: -79.3806,
+        areas: [{ name: "Toronto" }, { name: "Ontario" }],
+      },
+    ]);
+
+  const response = await request(app).get("/api/transit/suggest?q=union");
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.suggestions, [
+    {
+      name: "Union Station",
+      label: "Union Station, Toronto, Ontario",
+      lat: 43.6453,
+      lon: -79.3806,
+    },
+  ]);
 });
 });
