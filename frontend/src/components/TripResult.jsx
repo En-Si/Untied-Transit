@@ -146,11 +146,21 @@ export default function TripResult({
                 !nextDepartureNotice &&
                 (modeLower.includes("layover") || modeLower.includes("stopover"))
               ) {
-                const nextDeparture = formatClockTime(
-                  segments[index + 1]?.departureTime,
-                );
-                if (nextDeparture) {
-                  nextDepartureNotice = `Next vehicle departs at ${nextDeparture}`;
+                const nextSegment = segments[index + 1];
+                const nextDeparture = formatClockTime(nextSegment?.departureTime);
+
+                if (nextDeparture && nextSegment) {
+                  const nextMode = (
+                    nextSegment.transportType || 
+                    nextSegment.mode || 
+                    ""
+                  ).toLowerCase();
+
+                  const isNextWalk = nextMode.includes("walk");
+
+                  nextDepartureNotice = isNextWalk
+                    ? `Start next task at ${nextDeparture}`
+                    : `Next vehicle departs at ${nextDeparture}`;
                 }
               }
 
