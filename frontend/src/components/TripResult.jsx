@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Alert,
   Badge,
   Group,
   Paper,
@@ -11,7 +12,17 @@ import {
   Title,
   UnstyledButton,
 } from "@mantine/core";
-import { Bus, Clock3, Footprints, Timer, TrainFront } from "lucide-react";
+import {
+  AlertTriangle,
+  Bus,
+  Clock3,
+  Footprints,
+  Timer,
+  TrainFront,
+  Wrench,
+  Car,
+  Flame,
+} from "lucide-react";
 
 function formatClockTime(isoString) {
   if (!isoString) return "";
@@ -28,7 +39,7 @@ function transportMeta(transportType) {
   if (type.includes("walk")) {
     return { Icon: Footprints, color: "gray", label: "Walk" };
   }
-  if (type.includes("subway") || type.includes("train")) {
+  if (type.includes("subway") || type.includes("train") || type.includes("line")) {
     return { Icon: TrainFront, color: "blue", label: "Transit" };
   }
   if (type.includes("layover") || type.includes("stopover")) {
@@ -42,6 +53,7 @@ export default function TripResult({
   result,
   selectedOptionIndex = 0,
   onSelectOption,
+  alerts = [], 
 }) {
   const [localIndex, setLocalIndex] = useState(0);
   const selectedIndex = onSelectOption ? selectedOptionIndex : localIndex;
@@ -77,6 +89,26 @@ export default function TripResult({
     setLocalIndex(index);
   };
 
+  const getMatchingAlerts = (segment) => {
+    if (!alerts || alerts.length === 0) return [];
+    
+    const mode = (segment.transportType || segment.mode || "").toLowerCase();
+    const fromText = (segment.from || "").toLowerCase();
+    const toText = (segment.to || "").toLowerCase();
+
+    return alerts.filter((alert) => {
+      const alertLine = (alert.line || "").toLowerCase();
+      const alertTitle = (alert.title || "").toLowerCase();
+      const alertDesc = (alert.description || "").toLowerCase();
+      const lineMatch = alertLine && mode.includes(alertLine);
+      const stationMatch =
+        (fromText && (alertTitle.includes(fromText) || alertDesc.includes(fromText))) ||
+        (toText && (alertTitle.includes(toText) || alertDesc.includes(toText)));
+
+      return lineMatch || stationMatch;
+    });
+  };
+
   return (
     <Paper mt="lg" p="lg" radius="lg" shadow="sm" withBorder>
       <Stack gap="md">
@@ -100,7 +132,9 @@ export default function TripResult({
                     withBorder
                     bg={selected ? "red.0" : "white"}
                     style={{
-                      borderColor: selected ? "var(--mantine-color-red-6)" : undefined,
+                      borderColor: selected
+                        ? "var(--mantine-color-red-6)"
+                        : undefined,
                     }}
                   >
                     <Text size="sm" fw={700}>
@@ -151,8 +185,8 @@ export default function TripResult({
 
                 if (nextDeparture && nextSegment) {
                   const nextMode = (
-                    nextSegment.transportType || 
-                    nextSegment.mode || 
+                    nextSegment.transportType ||
+                    nextSegment.mode ||
                     ""
                   ).toLowerCase();
 
@@ -164,16 +198,44 @@ export default function TripResult({
                 }
               }
 
+              const matchedAlerts = getMatchingAlerts(segment);
+              const hasAlerts = matchedAlerts.length > 0;
+              const hasAccident = matchedAlerts.some(a => (a.type || '').toLowerCase().includes('accident'));
+              const hasCongestion = matchedAlerts.some(a => (a.type || '').toLowerCase().includes('congestion'));
+              
+              let bulletColor = color;
+              if (hasAccident) bulletColor = "red";
+              else if (hasCongestion) bulletColor = "yellow";
+              else if (hasAlerts) bulletColor = "orange";
+
               return (
                 <Timeline.Item
                   key={index}
-                  color={color}
+                  color={bulletColor}
                   bullet={
-                    <ThemeIcon color={color} size={32} radius="xl">
-                      <Icon size={16} />
+                    <ThemeIcon
+                      color={bulletColor}
+                      size={32}
+                      radius="xl"
+                    >
+                      {hasAccident ? <Flame size={16} /> : hasCongestion ? <Car size={16} /> : hasAlerts ? <AlertTriangle size={16} /> : <Icon size={16} />}
                     </ThemeIcon>
                   }
-                  title={mode}
+                  title={
+                    <Group gap="xs">
+                      <Text fw={700}>{mode}</Text>
+                      {hasAlerts && (
+                        <Badge 
+                          color={hasAccident ? "red" : hasCongestion ? "yellow" : "orange"} 
+                          size="xs" 
+                          variant="filled" 
+                          leftSection={hasAccident ? <Flame size={10} /> : hasCongestion ? <Car size={10} /> : <Wrench size={10} />}
+                        >
+                          {hasAccident ? "Accident Notice" : hasCongestion ? "Traffic Delay" : "Service Notice"}
+                        </Badge>
+                      )}
+                    </Group>
+                  }
                 >
                   <Text size="sm">
                     {segment.from || "Origin"} → {segment.to || "Destination"}
@@ -182,8 +244,44 @@ export default function TripResult({
                     {segment.duration || "Duration unavailable"}
                     {departure && arrival ? ` · ${departure} – ${arrival}` : ""}
                   </Text>
+
+                  {matchedAlerts.map((alert, aIdx) => {
+                    const alertType = (alert.type || 'construction').toLowerCase();
+                    let alertColor = 'orange';
+                    let titlePrefix = '⚠️ Construction: ';
+                    let alertIcon = <AlertTriangle size={14} />;
+
+                    if (alertType.includes('accident')) {
+                      alertColor = 'red';
+                      titlePrefix = '🚨 Accident Alert: ';
+                      alertIcon = <Flame size={14} />;
+                    } else if (alertType.includes('congestion') || alertType.includes('traffic')) {
+                      alertColor = 'yellow';
+                      titlePrefix = '🚗 Traffic Congestion: ';
+                      alertIcon = <Car size={14} />;
+                    }
+
+                    return (
+                      <Alert
+                        key={aIdx}
+                        color={alertColor}
+                        variant="light"
+                        size="xs"
+                        p="xs"
+                        mt="xs"
+                        radius="md"
+                        icon={alertIcon}
+                        title={`${titlePrefix}${alert.title}`}
+                      >
+                        <Text size="xs" c="dark.4">
+                          {alert.description}
+                        </Text>
+                      </Alert>
+                    );
+                  })}
+
                   {nextDepartureNotice && (
-                    <Text size="sm" c="blue" fw={600}>
+                    <Text size="sm" c="blue" fw={600} mt={4}>
                       {nextDepartureNotice}
                     </Text>
                   )}

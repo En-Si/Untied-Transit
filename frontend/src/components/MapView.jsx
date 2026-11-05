@@ -3,7 +3,6 @@ import { MapContainer, TileLayer, Marker, Popup, Tooltip, Polyline, useMap } fro
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 
-// Fix Leaflet's default marker icon path issue in React environments
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
@@ -11,7 +10,28 @@ L.Icon.Default.mergeOptions({
   shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
 });
 
-// Absolute high-precision landmark dictionary
+const getAlertIcon = (type) => {
+  let bg = '#ff9800'; 
+  let symbol = '⚠️';
+  
+  const t = (type || '').toLowerCase();
+  if (t.includes('accident') || t.includes('collision') || t.includes('emergency')) {
+    bg = '#ef4444'; 
+    symbol = '🚨';
+  } else if (t.includes('congestion') || t.includes('traffic') || t.includes('delay')) {
+    bg = '#eab308'; 
+    symbol = '🚗';
+  }
+
+  return L.divIcon({
+    className: '', 
+    html: `<div style="background-color: ${bg}; color: white; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 16px; box-shadow: 0 4px 8px rgba(0,0,0,0.4); border: 2px solid white; cursor: pointer;">${symbol}</div>`,
+    iconSize: [32, 32],
+    iconAnchor: [16, 16],
+    popupAnchor: [0, -16],
+  });
+};
+
 const PRECISE_LANDMARKS = {
   "2800 midland": [43.7915, -79.2932],
   "midland avenue": [43.7915, -79.2932],
@@ -88,15 +108,22 @@ async function fetchCoordinates(placeName) {
 
 function MapBounds({ allPoints }) {
   const map = useMap();
+  const lastPointsRef = useRef(null);
+
   useEffect(() => {
     if (allPoints && allPoints.length > 0) {
-      const validCoords = allPoints.map(p => p.coords).filter(c => Array.isArray(c) && c.length === 2);
-      if (validCoords.length > 0) {
-        const bounds = L.latLngBounds(validCoords);
-        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+      const pointsKey = JSON.stringify(allPoints);
+      if (lastPointsRef.current !== pointsKey) {
+        lastPointsRef.current = pointsKey;
+        const validCoords = allPoints.map(p => p.coords).filter(c => Array.isArray(c) && c.length === 2);
+        if (validCoords.length > 0) {
+          const bounds = L.latLngBounds(validCoords);
+          map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+        }
       }
     }
   }, [allPoints, map]);
+
   return null;
 }
 
@@ -115,16 +142,9 @@ function extractMetric(obj, keys) {
   return null;
 }
 
-/**
- * UNIVERSAL TRANSFER EXTRACTOR
- * The backend can name the field anything (totalTransfers, numTransfers, etc.)
- * This function recursively scans the entire object to find any numeric value
- * associated with transfers. It will find the "2" no matter where it is.
- */
 function getTransfersFromItinerary(itinerary) {
   if (!itinerary) return 0;
 
-  // 1. Direct check for common field names
   const commonNames = [
     'totalTransfers', 'transfers', 'total_transfers', 'numTransfers', 
     'transferCount', 'totalTransfer', 'transfer_count', 'numberOfTransfers'
@@ -137,7 +157,6 @@ function getTransfersFromItinerary(itinerary) {
     }
   }
 
-  // 2. Deep search for any key containing "transfer" (case-insensitive)
   const keysToSearch = Object.keys(itinerary);
   for (const key of keysToSearch) {
     const lowerKey = key.toLowerCase();
@@ -147,14 +166,11 @@ function getTransfersFromItinerary(itinerary) {
     }
   }
 
-  // 3. Fallback: If it has a segments array, count them (safe minimal logic)
   const segments = itinerary.segments || itinerary.legs || [];
   if (segments.length > 0) {
-    // If there are multiple segments, we can attempt a rough count:
-    // Count non-walking segments and subtract 1 (standard TTC logic)
     const transitSegments = segments.filter(s => {
       const mode = (s.mode || s.type || '').toLowerCase();
-      if (!mode) return true; // Assume transit if mode is missing
+      if (!mode) return true;
       return !mode.includes('walk') && !mode.includes('layover') && !mode.includes('wait') && !mode.includes('stopover');
     });
     return Math.max(0, transitSegments.length - 1);
@@ -234,7 +250,7 @@ function geometryForItinerary(itinerary) {
   return { line, points };
 }
 
-export default function MapView({ result, selectedOptionIndex = 0 }) {
+export default function MapView({ result, selectedOptionIndex = 0, alerts = [] }) {
   const [resolvedItineraries, setResolvedItineraries] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const isMountedRef = useRef(true);
@@ -263,14 +279,22 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
           const geometry = geometryForItinerary(itinerary);
           const duration = extractMetric(itinerary, ['totalEstimatedTime', 'duration', 'time', 'totalTime']) ?? 'N/A';
           const transfers = getTransfersFromItinerary(itinerary);
+          const latOffset = optIdx === 0 ? 0 : (optIdx === 1 ? 0.00035 : -0.00035 * optIdx);
+          const lngOffset = optIdx === 0 ? 0 : (optIdx === 1 ? -0.00035 : 0.00035 * optIdx);
 
           if (geometry) {
+            const shiftedLine = geometry.line.map(([lat, lng]) => [lat + latOffset, lng + lngOffset]);
+            const shiftedPoints = geometry.points.map(pt => ({
+              ...pt,
+              coords: [pt.coords[0] + latOffset, pt.coords[1] + lngOffset]
+            }));
+
             return {
               optionIndex: optIdx,
               duration,
               transfers,
-              points: geometry.points,
-              line: geometry.line,
+              points: shiftedPoints,
+              line: shiftedLine,
               segmentSignature: "geometry",
             };
           }
@@ -307,8 +331,6 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
           const evaluated = await Promise.all(
             uniqueRawPoints.map(async (p) => {
               const baseCoords = await fetchCoordinates(p.name);
-              const latOffset = (optIdx === 0 ? 0 : (optIdx === 1 ? 0.00025 : optIdx * 0.00015));
-              const lngOffset = (optIdx === 0 ? 0 : (optIdx === 1 ? -0.00025 : -optIdx * 0.00015));
               return { ...p, coords: [baseCoords[0] + latOffset, baseCoords[1] + lngOffset] };
             })
           );
@@ -323,17 +345,6 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
         })
       );
 
-      if (processed.length >= 2 && !processed[0].line && !processed[1].line) {
-        const sig0 = processed[0].segmentSignature;
-        const sig1 = processed[1].segmentSignature;
-        if (sig0 === sig1) {
-          processed[1].points = processed[1].points.map((pt, idx) => {
-            if (idx === 0 || idx === processed[1].points.length - 1) return pt;
-            return { ...pt, coords: [pt.coords[0] + 0.002, pt.coords[1] - 0.002] };
-          });
-        }
-      }
-
       if (isMountedRef.current) {
         setResolvedItineraries(processed);
         setIsLoading(false);
@@ -344,6 +355,63 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
 
     return () => { isMountedRef.current = false; };
   }, [result]);
+
+  const alertMarkers = React.useMemo(() => {
+    if (!alerts || alerts.length === 0) return [];
+
+    const currentItin = resolvedItineraries[selectedOptionIndex] || resolvedItineraries[0];
+    const routeLine = currentItin?.line || [];
+    const usedIndices = [];
+
+    return alerts.map((alert, index) => {
+      const alertText = `${alert.line || ''} ${alert.title || ''} ${alert.description || ''}`.toLowerCase();
+      let markerCoords = null;
+
+      for (const [key, coords] of Object.entries(PRECISE_LANDMARKS)) {
+        if (alertText.includes(key)) {
+          markerCoords = [...coords];
+          break;
+        }
+      }
+
+      if (routeLine.length > 0) {
+        if (!markerCoords) {
+          const step = Math.max(1, Math.floor(routeLine.length / (alerts.length + 1)));
+          let targetIndex = Math.min((index + 1) * step, routeLine.length - 2);
+          while (usedIndices.includes(targetIndex) && targetIndex < routeLine.length - 1) {
+            targetIndex++;
+          }
+          usedIndices.push(targetIndex);
+          markerCoords = [...routeLine[targetIndex]];
+        } else {
+          let closestPoint = routeLine[0];
+          let minDst = Infinity;
+          routeLine.forEach(pt => {
+            const dst = Math.pow(pt[0] - markerCoords[0], 2) + Math.pow(pt[1] - markerCoords[1], 2);
+            if (dst < minDst) {
+              minDst = dst;
+              closestPoint = pt;
+            }
+          });
+          markerCoords = [...closestPoint];
+        }
+      } else {
+        markerCoords = [43.7804, -79.4163];
+      }
+
+      markerCoords[0] += (index * 0.00005);
+      markerCoords[1] += (index * 0.00005);
+
+      return {
+        id: `dynamic-alert-${index}`,
+        coords: markerCoords,
+        type: alert.type || 'construction', 
+        line: alert.line || "TTC Service Notice",
+        title: alert.title || "Service Disruption",
+        description: alert.description || "Active road condition update."
+      };
+    });
+  }, [alerts, resolvedItineraries, selectedOptionIndex]);
 
   if (!result) {
     return (
@@ -366,8 +434,7 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
     ...(itin.line || []).map((coords) => ({ coords })),
   ]);
   const centerCoord = allResolvedPoints[0]?.coords || [43.6532, -79.3832];
-
-  const routeColors = ['#1a73e8', '#e8710a', '#9333ea', '#0d9488'];
+  const routeColors = ['#1d4ed8', '#7e22ce', '#c2410c', '#0f766e'];
 
   const uniqueLocationsMap = new Map();
   resolvedItineraries.forEach(itin => {
@@ -384,10 +451,15 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
   });
 
   const uniqueMarkers = Array.from(uniqueLocationsMap.values());
+  const sortedItineraries = [...resolvedItineraries].sort((a, b) => {
+    const aSelected = a.optionIndex === selectedOptionIndex;
+    const bSelected = b.optionIndex === selectedOptionIndex;
+    return (aSelected === bSelected) ? 0 : aSelected ? 1 : -1;
+  });
 
   return (
     <div className="map-view-container" style={{ height: '100%', width: '100%', minHeight: '420px', marginTop: 0, borderRadius: '12px', overflow: 'hidden' }}>
-      <MapContainer key={JSON.stringify(allResolvedPoints)} center={centerCoord} zoom={13} style={{ height: '100%', width: '100%' }}>
+      <MapContainer key="leaflet-map-container" center={centerCoord} zoom={13} style={{ height: '100%', width: '100%' }}>
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -395,7 +467,7 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
         
         <MapBounds allPoints={allResolvedPoints} />
 
-        {resolvedItineraries.map((itin) => {
+        {sortedItineraries.map((itin) => {
           const isSelected = itin.optionIndex === selectedOptionIndex;
           const polylineCoords = itin.line?.length > 1
             ? itin.line
@@ -404,12 +476,43 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
 
           return (
             <Polyline 
-              key={`poly-${itin.optionIndex}`}
+              key={`poly-${itin.optionIndex}-${isSelected ? 'selected' : 'unselected'}`}
               positions={polylineCoords} 
               color={color} 
-              weight={isSelected ? 6 : 4} 
-              opacity={isSelected ? 0.9 : 0.45} 
+              weight={isSelected ? 7 : 4.5}                     
+              opacity={isSelected ? 1.0 : 0.9}                      
+              dashArray={isSelected ? "" : "5, 8"}             
             />
+          );
+        })}
+
+        {alertMarkers.map((alertMarker) => {
+          const isAccident = alertMarker.type.includes('accident');
+          const isCongestion = alertMarker.type.includes('congestion');
+          const symbol = isAccident ? '🚨' : isCongestion ? '🚗' : '⚠️';
+          const titleColor = isAccident ? '#ef4444' : isCongestion ? '#eab308' : '#c2410c';
+
+          return (
+            <Marker 
+              key={alertMarker.id} 
+              position={alertMarker.coords} 
+              icon={getAlertIcon(alertMarker.type)}
+            >
+              <Popup>
+                <div style={{ fontSize: '13px', lineHeight: '1.5', maxWidth: '220px' }}>
+                  <strong style={{ color: titleColor, fontSize: '14px' }}>
+                    {symbol} {alertMarker.line}
+                  </strong>
+                  <div style={{ fontWeight: 'bold', margin: '4px 0' }}>{alertMarker.title}</div>
+                  <div style={{ color: '#4b5563', fontSize: '12px' }}>{alertMarker.description}</div>
+                </div>
+              </Popup>
+              <Tooltip direction="top" offset={[0, -15]}>
+                <span style={{ fontWeight: 'bold', color: titleColor }}>
+                  {symbol} {alertMarker.line} Notice
+                </span>
+              </Tooltip>
+            </Marker>
           );
         })}
 
@@ -426,7 +529,6 @@ export default function MapView({ result, selectedOptionIndex = 0 }) {
 
           return (
             <Marker key={`marker-${point.name}-${index}`} position={point.coords}>
-              {/* CHANGE: direction="right" instead of "top" to avoid the overlapping white label */}
               <Tooltip permanent direction="right" offset={[10, 0]}>
                 {isOrigin ? (
                   <div style={{ background: '#fff', padding: '6px 10px', borderRadius: '6px', boxShadow: '0 2px 8px rgba(0,0,0,0.35)', border: '1px solid #dadce0', textAlign: 'left', minWidth: '200px' }}>

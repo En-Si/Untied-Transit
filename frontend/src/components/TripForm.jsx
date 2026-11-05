@@ -1,21 +1,83 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   ActionIcon,
   Button,
   Group,
+  Modal,
   NumberInput,
   Paper,
+  SegmentedControl,
   Stack,
   Text,
+  TextInput,
   Title,
+  Menu,
+  Badge,
+  Tooltip,
 } from "@mantine/core";
-import { MapPin, Navigation, Plus, Route, Timer, Trash2 } from "lucide-react";
+import {
+  Clock,
+  MapPin,
+  Navigation,
+  Plus,
+  Route,
+  Timer,
+  Trash2,
+  Star,
+  BookmarkPlus,
+  FolderOpen,
+} from "lucide-react";
 import PlaceInput from "./PlaceInput";
+
+const DEFAULT_FAVORITES = [
+  { label: "Home", address: "Finch Ave E & Midland Ave, Scarborough, ON" },
+  { label: "Campus", address: "Seneca College - Newnham Campus, Canada, Ontario" },
+  { label: "Shopping", address: "Scarborough Town Center, Canada, Ontario" },
+];
 
 export default function TripForm({ onSubmitTrip, isLoading = false }) {
   const [startLocation, setStartLocation] = useState("");
   const [endLocation, setEndLocation] = useState("");
   const [stops, setStops] = useState([{ location: "", layoverDuration: "" }]);
+  const [departureOption, setDepartureOption] = useState("now");
+  const [departureTime, setDepartureTime] = useState(
+    new Date().toISOString().slice(0, 16)
+  );
+
+  const [savedTrips, setSavedTrips] = useState([]);
+  const [favorites, setFavorites] = useState(DEFAULT_FAVORITES);
+  const [isSavedTripsModalOpen, setIsSavedTripsModalOpen] = useState(false);
+  const [tripNameInput, setTripNameInput] = useState("");
+
+  useEffect(() => {
+    const localTrips = localStorage.getItem("ttc_saved_trips");
+    if (localTrips) {
+      try {
+        setSavedTrips(JSON.parse(localTrips));
+      } catch (e) {
+        console.error("Failed to parse saved trips", e);
+      }
+    }
+
+    const localFavs = localStorage.getItem("ttc_favourite_locations");
+    if (localFavs) {
+      try {
+        setFavorites(JSON.parse(localFavs));
+      } catch (e) {
+        console.error("Failed to parse favorite locations", e);
+      }
+    }
+  }, []);
+
+  const persistSavedTrips = (updatedTrips) => {
+    setSavedTrips(updatedTrips);
+    localStorage.setItem("ttc_saved_trips", JSON.stringify(updatedTrips));
+  };
+
+  const persistFavorites = (updatedFavs) => {
+    setFavorites(updatedFavs);
+    localStorage.setItem("ttc_favourite_locations", JSON.stringify(updatedFavs));
+  };
 
   const handleAddStop = () => {
     setStops([...stops, { location: "", layoverDuration: "" }]);
@@ -31,10 +93,64 @@ export default function TripForm({ onSubmitTrip, isLoading = false }) {
     setStops(nextStops);
   };
 
-  const handleLoadDefaultRoute = () => {
-    setStartLocation("Toronto Union Station");
-    setEndLocation("Toronto Pearson International Airport");
-    setStops([{ location: "Toronto Eaton Centre", layoverDuration: 15 }]);
+  const handleSaveCurrentTrip = () => {
+    if (!startLocation.trim() || !endLocation.trim()) {
+      alert("Please fill in both Starting Location and Final Destination before saving.");
+      return;
+    }
+
+    const defaultName = `${startLocation.split(",")[0]} ➔ ${endLocation.split(",")[0]}`;
+    const name = tripNameInput.trim() || defaultName;
+
+    const newTrip = {
+      id: Date.now().toString(),
+      name,
+      startLocation,
+      endLocation,
+      stops: stops.filter((s) => s.location.trim() !== ""),
+      createdAt: new Date().toLocaleDateString(),
+    };
+
+    const updated = [newTrip, ...savedTrips];
+    persistSavedTrips(updated);
+    setTripNameInput("");
+    alert(`Trip "${name}" saved successfully!`);
+  };
+
+  const handleLoadTrip = (trip) => {
+    setStartLocation(trip.startLocation);
+    setEndLocation(trip.endLocation);
+    setStops(
+      trip.stops.length > 0
+        ? trip.stops.map((s) => ({ location: s.location, layoverDuration: s.layoverDuration || "" }))
+        : [{ location: "", layoverDuration: "" }]
+    );
+    setDepartureOption("now");
+    setIsSavedTripsModalOpen(false);
+  };
+
+  const handleDeleteTrip = (tripId) => {
+    const updated = savedTrips.filter((t) => t.id !== tripId);
+    persistSavedTrips(updated);
+  };
+
+  const handleAddFavorite = (address) => {
+    if (!address.trim()) return;
+    const isAlreadyFav = favorites.some((f) => f.address === address);
+    if (isAlreadyFav) {
+      alert("This location is already in your favorites!");
+      return;
+    }
+    const label = prompt("Enter a label for this favorite location (e.g. Work, Gym):", address.split(",")[0]);
+    if (label) {
+      const updated = [...favorites, { label, address }];
+      persistFavorites(updated);
+    }
+  };
+
+  const handleDeleteFavorite = (indexToDelete) => {
+    const updated = favorites.filter((_, index) => index !== indexToDelete);
+    persistFavorites(updated);
   };
 
   const handleSubmit = (event) => {
@@ -52,27 +168,108 @@ export default function TripForm({ onSubmitTrip, isLoading = false }) {
       startingLocation: startLocation,
       finalDestination: endLocation,
       stops: formattedStops,
+      departureTime:
+        departureOption === "now"
+          ? new Date().toISOString()
+          : new Date(departureTime).toISOString(),
     });
   };
+
+  const renderFavoriteMenu = (onSelect, currentLocation) => (
+    <Menu shadow="md" width={260} position="bottom-end">
+      <Menu.Target>
+        <Tooltip label="Select or Add Favourite">
+          <ActionIcon variant="subtle" color="yellow" size="sm">
+            <Star size={16} fill={favorites.some((f) => f.address === currentLocation) ? "gold" : "none"} />
+          </ActionIcon>
+        </Tooltip>
+      </Menu.Target>
+
+      <Menu.Dropdown>
+        <Menu.Label>Saved Favourites</Menu.Label>
+        {favorites.length === 0 ? (
+          <Menu.Item disabled>
+            <Text size="xs" c="dimmed">No favorite locations saved</Text>
+          </Menu.Item>
+        ) : (
+          favorites.map((fav, i) => (
+            <Menu.Item
+              key={i}
+              onClick={() => onSelect(fav.address)}
+              rightSection={
+                <ActionIcon
+                  size="xs"
+                  color="red"
+                  variant="subtle"
+                  aria-label={`Remove ${fav.label}`}
+                  onClick={(e) => {
+                    e.stopPropagation(); 
+                    handleDeleteFavorite(i);
+                  }}
+                >
+                  <Trash2 size={12} />
+                </ActionIcon>
+              }
+            >
+              <div>
+                <Text size="sm" fw={500}>{fav.label}</Text>
+                <Text size="xs" c="dimmed" style={{ maxWidth: 130 }} truncate>{fav.address}</Text>
+              </div>
+            </Menu.Item>
+          ))
+        )}
+
+        {currentLocation.trim() && !favorites.some((f) => f.address === currentLocation) && (
+          <>
+            <Menu.Divider />
+            <Menu.Item
+              leftSection={<Plus size={14} />}
+              onClick={() => handleAddFavorite(currentLocation)}
+            >
+              Save current location
+            </Menu.Item>
+          </>
+        )}
+      </Menu.Dropdown>
+    </Menu>
+  );
 
   return (
     <Paper component="form" onSubmit={handleSubmit} p="lg" radius="lg" shadow="sm" withBorder>
       <Stack gap="md">
-        <div>
-          <Title order={4}>Plan your trip</Title>
-          <Text size="sm" c="dimmed">
-            Add a start, optional stops, and a destination.
-          </Text>
-        </div>
+        <Group justify="space-between" align="flex-start">
+          <div>
+            <Title order={4}>Plan your trip</Title>
+            <Text size="sm" c="dimmed">
+              Add a start, optional stops, departure time, and a destination.
+            </Text>
+          </div>
+          <Button
+            size="xs"
+            variant="light"
+            color="gray"
+            leftSection={<FolderOpen size={14} />}
+            onClick={() => setIsSavedTripsModalOpen(true)}
+          >
+            Saved Trips ({savedTrips.length})
+          </Button>
+        </Group>
 
-        <PlaceInput
-          label="Starting location"
-          placeholder="e.g., Toronto Union Station"
-          leftSection={<Navigation size={16} />}
-          value={startLocation}
-          onChange={setStartLocation}
-          required
-        />
+        <Group align="flex-end" wrap="nowrap" gap="xs">
+          <div style={{ flex: 1 }}>
+            <PlaceInput
+              label="Starting location"
+              placeholder="e.g., Toronto Union Station"
+              leftSection={<Navigation size={16} />}
+              value={startLocation}
+              onChange={setStartLocation}
+              required
+            />
+          </div>
+          <div style={{ marginBottom: 4 }}>
+            {renderFavoriteMenu(setStartLocation, startLocation)}
+          </div>
+        </Group>
 
         <Stack gap="xs">
           <Text size="sm" fw={600}>
@@ -118,24 +315,107 @@ export default function TripForm({ onSubmitTrip, isLoading = false }) {
           </Button>
         </Stack>
 
-        <PlaceInput
-          label="Final destination"
-          placeholder="e.g., Toronto Pearson International Airport"
-          leftSection={<MapPin size={16} />}
-          value={endLocation}
-          onChange={setEndLocation}
-          required
-        />
+        <Stack gap="xs">
+          <Text size="sm" fw={600}>
+            Departure Time
+          </Text>
+          <SegmentedControl
+            value={departureOption}
+            onChange={setDepartureOption}
+            data={[
+              { label: "Leave Now", value: "now" },
+              { label: "Depart At", value: "custom" },
+            ]}
+            fullWidth
+          />
+
+          {departureOption === "custom" && (
+            <TextInput
+              type="datetime-local"
+              leftSection={<Clock size={16} />}
+              value={departureTime}
+              onChange={(e) => setDepartureTime(e.currentTarget.value)}
+              required
+            />
+          )}
+        </Stack>
+
+        <Group align="flex-end" wrap="nowrap" gap="xs">
+          <div style={{ flex: 1 }}>
+            <PlaceInput
+              label="Final destination"
+              placeholder="e.g., Toronto Pearson International Airport"
+              leftSection={<MapPin size={16} />}
+              value={endLocation}
+              onChange={setEndLocation}
+              required
+            />
+          </div>
+          <div style={{ marginBottom: 4 }}>
+            {renderFavoriteMenu(setEndLocation, endLocation)}
+          </div>
+        </Group>
 
         <Group grow>
           <Button type="submit" loading={isLoading} leftSection={<Route size={16} />}>
             Calculate route
           </Button>
-          <Button type="button" variant="default" onClick={handleLoadDefaultRoute}>
-            Load default
+          <Button
+            type="button"
+            variant="light"
+            color="blue"
+            leftSection={<BookmarkPlus size={16} />}
+            onClick={handleSaveCurrentTrip}
+          >
+            Save Trip
           </Button>
         </Group>
       </Stack>
+
+      <Modal
+        opened={isSavedTripsModalOpen}
+        onClose={() => setIsSavedTripsModalOpen(false)}
+        title="Your Saved Trips"
+        centered
+        radius="md"
+      >
+        <Stack gap="sm">
+          {savedTrips.length === 0 ? (
+            <Text c="dimmed" size="sm" align="center" py="lg">
+              No saved trips yet. Fill in your locations and click "Save Trip" to store one here!
+            </Text>
+          ) : (
+            savedTrips.map((trip) => (
+              <Paper key={trip.id} p="sm" withBorder radius="md">
+                <Group justify="space-between" align="flex-start" wrap="nowrap">
+                  <div>
+                    <Text fw={600} size="sm">{trip.name}</Text>
+                    <Text size="xs" c="dimmed">{trip.startLocation.split(",")[0]} ➔ {trip.endLocation.split(",")[0]}</Text>
+                    {trip.stops.length > 0 && (
+                      <Badge size="xs" color="gray" mt={4}>
+                        {trip.stops.length} intermediate stop(s)
+                      </Badge>
+                    )}
+                  </div>
+                  <Group gap={4} wrap="nowrap">
+                    <Button size="xs" variant="light" onClick={() => handleLoadTrip(trip)}>
+                      Load
+                    </Button>
+                    <ActionIcon
+                      variant="subtle"
+                      color="red"
+                      size="sm"
+                      onClick={() => handleDeleteTrip(trip.id)}
+                    >
+                      <Trash2 size={14} />
+                    </ActionIcon>
+                  </Group>
+                </Group>
+              </Paper>
+            ))
+          )}
+        </Stack>
+      </Modal>
     </Paper>
   );
 }
