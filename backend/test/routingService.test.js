@@ -29,7 +29,7 @@ describe("routingService", () => {
     const result = await planRoute(
       from,
       to,
-      "2026-09-19T14:00:00Z"
+      new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
     );
 
     // Check that the normalized route has the information we need.

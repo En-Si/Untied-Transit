@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import {
   ActionIcon,
   Button,
@@ -28,6 +28,7 @@ import {
   FolderOpen,
 } from "lucide-react";
 import PlaceInput from "./PlaceInput";
+import { saveTrip, getSavedTrips, deleteTrip } from "../services/tripService";
 
 const DEFAULT_FAVORITES = [
   { label: "Home", address: "Finch Ave E & Midland Ave, Scarborough, ON" },
@@ -49,30 +50,34 @@ export default function TripForm({ onSubmitTrip, isLoading = false }) {
   const [isSavedTripsModalOpen, setIsSavedTripsModalOpen] = useState(false);
   const [tripNameInput, setTripNameInput] = useState("");
 
-  useEffect(() => {
-    const localTrips = localStorage.getItem("ttc_saved_trips");
-    if (localTrips) {
-      try {
-        setSavedTrips(JSON.parse(localTrips));
-      } catch (e) {
-        console.error("Failed to parse saved trips", e);
-      }
+  const loadSavedTrips = async () => {
+    try {
+      const trips = await getSavedTrips();
+      setSavedTrips(trips);
+    } catch (error) {
+      console.error("Failed to load saved trips:", error);
     }
+  };
 
-    const localFavs = localStorage.getItem("ttc_favourite_locations");
-    if (localFavs) {
-      try {
-        setFavorites(JSON.parse(localFavs));
-      } catch (e) {
-        console.error("Failed to parse favorite locations", e);
-      }
-    }
+  
+  
+  useEffect(() => {
+    let cancelled = false;
+    getSavedTrips()
+      .then((trips) => {
+        if (!cancelled) {
+          setSavedTrips(trips);
+        }
+      })
+      .catch((error) => {
+        console.error("Failed to load saved trips:", error);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const persistSavedTrips = (updatedTrips) => {
-    setSavedTrips(updatedTrips);
-    localStorage.setItem("ttc_saved_trips", JSON.stringify(updatedTrips));
-  };
 
   const persistFavorites = (updatedFavs) => {
     setFavorites(updatedFavs);
@@ -93,7 +98,8 @@ export default function TripForm({ onSubmitTrip, isLoading = false }) {
     setStops(nextStops);
   };
 
-  const handleSaveCurrentTrip = () => {
+  
+  const handleSaveCurrentTrip = async () => {
     if (!startLocation.trim() || !endLocation.trim()) {
       alert("Please fill in both Starting Location and Final Destination before saving.");
       return;
@@ -103,36 +109,58 @@ export default function TripForm({ onSubmitTrip, isLoading = false }) {
     const name = tripNameInput.trim() || defaultName;
 
     const newTrip = {
-      id: Date.now().toString(),
       name,
       startLocation,
-      endLocation,
-      stops: stops.filter((s) => s.location.trim() !== ""),
-      createdAt: new Date().toLocaleDateString(),
+      finalDestination: endLocation,
+      stops: stops
+        .filter((s) => s.location.trim() !== "")
+        .map((s) => ({
+          location: s.location,
+          layoverDuration: s.layoverDuration === "" ? 0 : Number(s.layoverDuration),
+        })),
     };
 
-    const updated = [newTrip, ...savedTrips];
-    persistSavedTrips(updated);
-    setTripNameInput("");
-    alert(`Trip "${name}" saved successfully!`);
+    try {
+      await saveTrip(newTrip);
+      await loadSavedTrips();
+      setTripNameInput("");
+      alert(`Trip "${name}" saved successfully!`);
+    } catch (error) {
+      console.error("Failed to save trip:", error);
+      alert(error.message || "Failed to save trip.");
+    }
   };
 
+
+  
   const handleLoadTrip = (trip) => {
     setStartLocation(trip.startLocation);
-    setEndLocation(trip.endLocation);
+    setEndLocation(trip.finalDestination);
+
     setStops(
-      trip.stops.length > 0
-        ? trip.stops.map((s) => ({ location: s.location, layoverDuration: s.layoverDuration || "" }))
+      trip.stops?.length > 0
+        ? trip.stops.map((stop) => ({
+            location: stop.location,
+            layoverDuration:
+              stop.layoverMinutes ?? stop.layoverDuration ?? 0,
+          }))
         : [{ location: "", layoverDuration: "" }]
     );
+
     setDepartureOption("now");
     setIsSavedTripsModalOpen(false);
   };
-
-  const handleDeleteTrip = (tripId) => {
-    const updated = savedTrips.filter((t) => t.id !== tripId);
-    persistSavedTrips(updated);
+  
+  const handleDeleteTrip = async (tripId) => {
+    try {
+      await deleteTrip(tripId);
+      await loadSavedTrips();
+    } catch (error) {
+      console.error("Failed to delete trip:", error);
+      alert(error.message || "Failed to delete trip.");
+    }
   };
+
 
   const handleAddFavorite = (address) => {
     if (!address.trim()) return;
@@ -390,7 +418,7 @@ export default function TripForm({ onSubmitTrip, isLoading = false }) {
                 <Group justify="space-between" align="flex-start" wrap="nowrap">
                   <div>
                     <Text fw={600} size="sm">{trip.name}</Text>
-                    <Text size="xs" c="dimmed">{trip.startLocation.split(",")[0]} ➔ {trip.endLocation.split(",")[0]}</Text>
+                    <Text size="xs" c="dimmed">{trip.startLocation.split(",")[0]} ➔ {trip.finalDestination.split(",")[0]}</Text>
                     {trip.stops.length > 0 && (
                       <Badge size="xs" color="gray" mt={4}>
                         {trip.stops.length} intermediate stop(s)

@@ -71,33 +71,58 @@ export async function saveTrip(input, database = pool) {
       savedStops.push(mapStopRow(stopResult.rows[0]));
     }
 
-    await client.query("COMMIT");
-
-    return {
-      ...mapTripRow(tripResult.rows[0]),
-      stops: savedStops,
-    };
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
+    if (trip.name !== null) {
+      await client.query(
+      `INSERT INTO bookmarks (trip_id, name)
+      VALUES ($1, $2)`,
+      [tripResult.rows[0].id, trip.name],
+    );
   }
+  await client.query("COMMIT");
+  
+  return {
+    ...mapTripRow(tripResult.rows[0]),
+    name: trip.name,
+    stops: savedStops,
+  };
+  } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
 }
 
-export async function getTripById(tripId, database = pool) {
+export async function getTripById(tripId, deviceId, database = pool) {
   const normalizedTripId = Number(tripId);
 
-  if (!Number.isInteger(normalizedTripId) || normalizedTripId < 1) {
+  if (!Number.isSafeInteger(normalizedTripId) || normalizedTripId < 1) {
     throw new TripDataError(
       "INVALID_TRIP_ID",
       "Trip ID must be a positive integer.",
     );
   }
 
-  const tripResult = await database.query("SELECT * FROM trips WHERE id = $1", [
-    normalizedTripId,
-  ]);
+  if (typeof deviceId !== "string" || !deviceId.trim()) {
+    throw new TripDataError(
+      "INVALID_DEVICE_ID",
+      "Device ID is required.",
+    );
+  }
+
+  const tripResult = await database.query(
+    `SELECT trips.*, bookmarks.name
+    FROM trips
+    LEFT JOIN LATERAL (
+      SELECT name
+      FROM bookmarks
+      WHERE trip_id = trips.id
+      ORDER BY saved_at DESC, id DESC
+      LIMIT 1
+    ) AS bookmarks ON TRUE
+    WHERE trips.id = $1 AND trips.device_id = $2`,
+    [normalizedTripId, deviceId.trim()],
+  );
 
   if (tripResult.rows.length === 0) {
     return null;
@@ -120,6 +145,7 @@ export async function getTripById(tripId, database = pool) {
 function normalizeTripInput(input) {
   const {
     deviceId = null,
+    name = null,
     startLocation,
     finalDestination,
     totalTime = null,
@@ -146,6 +172,13 @@ function normalizeTripInput(input) {
 
   if (deviceId !== null && typeof deviceId !== "string") {
     throw new TripDataError("INVALID_DEVICE_ID", "Device ID must be a string.");
+  }
+
+  if (name !== null && (typeof name !== "string" || !name.trim() || name.trim().length > 255)) {
+    throw new TripDataError(
+      "INVALID_TRIP_NAME",
+      "Trip name must contain between 1 and 255 characters.",
+    );
   }
 
   if (totalTime !== null && typeof totalTime !== "string") {
@@ -175,6 +208,7 @@ function normalizeTripInput(input) {
 
   return {
     deviceId: deviceId?.trim() || null,
+    name: name?.trim() || null,
     startLocation: startLocation.trim(),
     finalDestination: finalDestination.trim(),
     totalTime: totalTime?.trim() || null,
@@ -184,6 +218,7 @@ function normalizeTripInput(input) {
     endTime: normalizeTimestamp(endTime, "INVALID_END_TIME", "End time"),
     stops: stops.map(normalizeStop),
   };
+
 }
 
 function normalizeStop(stop, index) {
@@ -292,6 +327,7 @@ function mapTripRow(row) {
   return {
     id: row.id,
     deviceId: row.device_id,
+    name: row.name ?? null,
     startLocation: row.start_location,
     finalDestination: row.final_destination,
     totalTime: row.total_time,
@@ -316,3 +352,73 @@ function mapStopRow(row) {
     arrivalTime: row.arrival_time,
   };
 }
+
+export async function getSavedTrips(deviceId, database = pool) {
+  if (typeof deviceId !== "string" || !deviceId.trim()) {
+    throw new TripDataError(
+      "INVALID_DEVICE_ID",
+      "Device ID is required.",
+    );
+  }
+
+  const result = await database.query(
+    `SELECT trips.*, bookmarks.name
+    FROM trips
+    LEFT JOIN LATERAL (
+      SELECT name
+      FROM bookmarks
+      WHERE trip_id = trips.id
+      ORDER BY saved_at DESC, id DESC
+      LIMIT 1
+    ) AS bookmarks ON TRUE
+    WHERE trips.device_id = $1
+    ORDER BY trips.created_at DESC, trips.id DESC`,
+    [deviceId.trim()],
+  );
+
+  const trips = await Promise.all(
+    result.rows.map(async (row) => {
+      const stopsResult = await database.query(
+        `SELECT *
+        FROM trip_stops
+        WHERE trip_id = $1
+        ORDER BY stop_order ASC`,
+        [row.id],
+      );
+
+      return {
+        ...mapTripRow(row),
+        stops: stopsResult.rows.map(mapStopRow),
+      };
+    }),
+  );
+  return trips;
+}
+
+export async function deleteTrip(tripId, deviceId, database = pool) {
+  const normalizedTripId = Number(tripId);
+
+  if (!Number.isSafeInteger(normalizedTripId) || normalizedTripId < 1) {
+    throw new TripDataError(
+      "INVALID_TRIP_ID",
+      "Trip ID must be a positive integer.",
+    );
+  }
+
+  if (typeof deviceId !== "string" || !deviceId.trim()) {
+    throw new TripDataError(
+      "INVALID_DEVICE_ID",
+      "Device ID is required.",
+    );
+  }
+
+  const result = await database.query(
+    `DELETE FROM trips
+     WHERE id = $1 AND device_id = $2
+     RETURNING id`,
+    [normalizedTripId, deviceId.trim()],
+  );
+
+  return result.rows.length > 0;
+}
+

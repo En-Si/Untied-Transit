@@ -66,7 +66,7 @@ describe("trip persistence", () => {
     );
 
     const retrieveResponse = await request(app).get(
-      `/api/trips/${createResponse.body.trip.id}`,
+      `/api/trips/${createResponse.body.trip.id}?deviceId=integration-save`,
     );
 
     assert.equal(retrieveResponse.status, 200);
@@ -81,6 +81,27 @@ describe("trip persistence", () => {
     assert.equal(retrieveResponse.body.trip.selectedRouteOption, 1);
     assert.equal(retrieveResponse.body.trip.stops[0].latitude, null);
     assert.equal(retrieveResponse.body.trip.stops[0].departureTime, null);
+
+    const listResponse = await request(app).get(
+      "/api/trips?deviceId=integration-save",
+    );
+
+    assert.equal(listResponse.status, 200);
+    const listedTrip = listResponse.body.trips.find(
+      (trip) => trip.id === createResponse.body.trip.id,
+    );
+
+    assert.ok(listedTrip);
+    assert.deepEqual(
+      listedTrip.stops.map((stop) => ({
+        location: stop.location,
+        layoverMinutes: stop.layoverMinutes,
+      })),
+      [
+        { location: "Finch Station", layoverMinutes: 10 },
+        { location: "Eglinton Station", layoverMinutes: 5 },
+      ],
+    );
   });
 
   it("stores selected route option, clock times, and optional coordinates", async () => {
@@ -116,7 +137,7 @@ describe("trip persistence", () => {
     assert.equal(createResponse.status, 201);
 
     const retrieveResponse = await request(app).get(
-      `/api/trips/${createResponse.body.trip.id}`,
+      `/api/trips/${createResponse.body.trip.id}?deviceId=integration-schema`,
     );
 
     assert.equal(retrieveResponse.status, 200);
@@ -169,10 +190,51 @@ describe("trip persistence", () => {
   });
 
   it("returns 404 for a trip that does not exist", async () => {
-    const response = await request(app).get("/api/trips/2147483647");
+    const response = await request(app).get("/api/trips/2147483647?deviceId=integration-save",);
 
     assert.equal(response.status, 404);
     assert.equal(response.body.errorCode, "TRIP_NOT_FOUND");
+  });
+
+  it("saves a custom trip name in bookmarks", async () => {
+    const response = await request(app)
+      .post("/api/trips")
+      .send({
+        deviceId: "integration-save",
+        name: "Home to Campus",
+        startLocation: "Home",
+        finalDestination: "Seneca College",
+        stops: [],
+      });
+    assert.equal(response.status, 201);
+    assert.equal(response.body.trip.name, "Home to Campus");
+
+    const bookmarkResult = await pool.query(
+      "SELECT name FROM bookmarks WHERE trip_id = $1",
+      [response.body.trip.id],
+    );
+
+    assert.equal(bookmarkResult.rows.length, 1);
+    assert.equal(bookmarkResult.rows[0].name, "Home to Campus");
+    const listResponse = await request(app).get(
+      "/api/trips?deviceId=integration-save",
+    );
+
+    assert.equal(listResponse.status, 200);
+
+    const savedTrip = listResponse.body.trips.find(
+      (trip) => trip.id === response.body.trip.id,
+    );
+
+    assert.ok(savedTrip);
+    assert.equal(savedTrip.name, "Home to Campus");
+
+    const retrieveResponse = await request(app).get(
+      `/api/trips/${response.body.trip.id}?deviceId=integration-save`,
+    );
+
+    assert.equal(retrieveResponse.status, 200);
+    assert.equal(retrieveResponse.body.trip.name, "Home to Campus");
   });
 });
 

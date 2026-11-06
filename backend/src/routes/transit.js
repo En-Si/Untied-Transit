@@ -27,7 +27,7 @@ transitRouter.get("/suggest", async (request, response) => {
 });
 
 transitRouter.post("/plan", async (request, response) => {
-  const { startingLocation, finalDestination, stops } = request.body ?? {};
+  const { startingLocation, finalDestination, stops, departureTime: requestedDepartureTime } = request.body ?? {};
 
   // Ensure both starting location and final destination are provided.
   if (
@@ -42,6 +42,23 @@ transitRouter.post("/plan", async (request, response) => {
       message: "Starting location and final destination are required.",
     });
   }
+
+  if (requestedDepartureTime != null &&
+    (typeof requestedDepartureTime !== "string" ||
+      !requestedDepartureTime.trim() ||
+      !Number.isFinite(Date.parse(requestedDepartureTime)))
+  ) {
+    return response.status(400).json({
+      status: "error",
+      errorCode: "INVALID_DEPARTURE_TIME",
+      message: "Departure time must be a valid date and time.",
+    });
+  }
+
+  const departureTime =
+    requestedDepartureTime == null
+      ? new Date().toISOString()
+      : new Date(requestedDepartureTime).toISOString();
 
   try {
     const validStops = Array.isArray(stops)
@@ -58,8 +75,6 @@ transitRouter.post("/plan", async (request, response) => {
       // 1. Original single-leg route logic (remains completely unchanged to ensure 100% stability).
       const from = await geocodeStop(startingLocation.trim());
       const to = await geocodeStop(finalDestination.trim());
-      const departureTime = new Date().toISOString();
-
       const itinerary = await planRoute(from, to, departureTime);
 
       return response.json({
@@ -199,8 +214,6 @@ transitRouter.post("/plan", async (request, response) => {
       };
       
       // Calculate two complete trip options using real Transitous routes.
-      const departureTime = new Date().toISOString();
-
       const option1 = await calculateMultiStopItinerary(
         departureTime,
         0
