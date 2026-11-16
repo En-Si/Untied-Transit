@@ -30,23 +30,45 @@ import {
 import PlaceInput from "./PlaceInput";
 import { saveTrip, getSavedTrips, deleteTrip } from "../services/tripService";
 
-const DEFAULT_FAVORITES = [
-  { label: "Home", address: "Finch Ave E & Midland Ave, Scarborough, ON" },
-  { label: "Campus", address: "Seneca College - Newnham Campus, Canada, Ontario" },
-  { label: "Shopping", address: "Scarborough Town Center, Canada, Ontario" },
-];
+const FAVORITES_STORAGE_KEY = "ttc_favourite_locations";
+
+function localDateTimeValue(date = new Date()) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+}
+
+function loadFavorites() {
+  try {
+    const saved = localStorage.getItem(FAVORITES_STORAGE_KEY);
+    if (!saved) {
+      return [];
+    }
+
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+
+    return parsed.filter(
+      (favorite) =>
+        favorite &&
+        typeof favorite.label === "string" &&
+        typeof favorite.address === "string",
+    );
+  } catch {
+    return [];
+  }
+}
 
 export default function TripForm({ onSubmitTrip, isLoading = false }) {
   const [startLocation, setStartLocation] = useState("");
   const [endLocation, setEndLocation] = useState("");
   const [stops, setStops] = useState([{ location: "", layoverDuration: "" }]);
   const [departureOption, setDepartureOption] = useState("now");
-  const [departureTime, setDepartureTime] = useState(
-    new Date().toISOString().slice(0, 16)
-  );
+  const [departureTime, setDepartureTime] = useState(localDateTimeValue);
 
   const [savedTrips, setSavedTrips] = useState([]);
-  const [favorites, setFavorites] = useState(DEFAULT_FAVORITES);
+  const [favorites, setFavorites] = useState(loadFavorites);
   const [isSavedTripsModalOpen, setIsSavedTripsModalOpen] = useState(false);
   const [tripNameInput, setTripNameInput] = useState("");
 
@@ -81,7 +103,7 @@ export default function TripForm({ onSubmitTrip, isLoading = false }) {
 
   const persistFavorites = (updatedFavs) => {
     setFavorites(updatedFavs);
-    localStorage.setItem("ttc_favourite_locations", JSON.stringify(updatedFavs));
+    localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(updatedFavs));
   };
 
   const handleAddStop = () => {

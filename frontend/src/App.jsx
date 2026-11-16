@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   Alert,
   AppShell,
@@ -18,25 +18,41 @@ import MapView from "./components/MapView";
 import { calculateRoute } from "./services/transitService";
 import "./App.css";
 
+const ALERT_PREVIEW_LIMIT = 8;
+
 function App() {
   const [tripResult, setTripResult] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
   const [selectedOptionIndex, setSelectedOptionIndex] = useState(0);
   const [ttcAlerts, setTtcAlerts] = useState([]);
+  const [alertsLive, setAlertsLive] = useState(false);
   const [alertsLoading, setAlertsLoading] = useState(true);
+  const [alertsError, setAlertsError] = useState(null);
 
   useEffect(() => {
     async function fetchTtcAlerts() {
       try {
         const response = await fetch("http://localhost:3000/api/alerts");
-        const data = await response.json();
-        
-        if (data && data.alerts) {
-          setTtcAlerts(data.alerts);
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          setTtcAlerts([]);
+          setAlertsLive(false);
+          setAlertsError(
+            data.message || "Live TTC alerts are temporarily unavailable.",
+          );
+          return;
         }
+
+        setTtcAlerts(Array.isArray(data.alerts) ? data.alerts : []);
+        setAlertsLive(Boolean(data.live));
+        setAlertsError(null);
       } catch (error) {
         console.error("Failed to load live TTC alerts:", error);
+        setTtcAlerts([]);
+        setAlertsLive(false);
+        setAlertsError("Live TTC alerts are temporarily unavailable.");
       } finally {
         setAlertsLoading(false);
       }
@@ -65,6 +81,9 @@ function App() {
     }
   };
 
+  const visibleAlerts = ttcAlerts.slice(0, ALERT_PREVIEW_LIMIT);
+  const hiddenAlertCount = Math.max(ttcAlerts.length - visibleAlerts.length, 0);
+
   return (
     <AppShell header={{ height: 76 }} padding="md" className="app-shell">
       <AppShell.Header className="app-header">
@@ -83,7 +102,11 @@ function App() {
             </Group>
             <Group gap="xs">
               <Badge color="yellow" variant="light" leftSection={<Wrench size={12} />}>
-                {alertsLoading ? "Loading Alerts..." : `${ttcAlerts.length} TTC Alerts Active`}
+                {alertsLoading
+                  ? "Loading Alerts..."
+                  : alertsLive
+                    ? `${ttcAlerts.length} TTC Alerts Active`
+                    : "TTC Alerts Unavailable"}
               </Badge>
               <Badge color="red" variant="filled">
                 Toronto / GTA
@@ -99,25 +122,58 @@ function App() {
             mb="lg"
             variant="light"
             color="orange"
-            title="TTC Construction & Service Suspensions Notice"
+            title="TTC Service Alerts"
             icon={<BellRing size={20} />}
             radius="md"
             withBorder
           >
             <Stack gap="xs" mt={6}>
               <Text size="sm">
-                Real-time service updates across Toronto transit lines to help you avoid delays:
+                {alertsLive
+                  ? "Live service updates from TTC for Toronto transit lines:"
+                  : "Alert status from TTC:"}
               </Text>
               {alertsLoading ? (
-                <Text size="sm" c="dimmed">Fetching latest TTC operational status...</Text>
+                <Text size="sm" c="dimmed">
+                  Fetching latest TTC operational status...
+                </Text>
+              ) : alertsError ? (
+                <Text size="sm" c="dimmed">
+                  {alertsError}
+                </Text>
+              ) : ttcAlerts.length === 0 ? (
+                <Text size="sm" c="dimmed">
+                  No current TTC alerts were returned.
+                </Text>
               ) : (
-                ttcAlerts.map((alert) => (
-                  <div key={alert.id || alert.line} style={{ fontSize: '13px', lineHeight: '1.4' }}>
-                    <span style={{ fontWeight: 700, color: '#9a3412' }}>[{alert.line}]</span>{" "}
-                    <span style={{ fontWeight: 600 }}>{alert.title}:</span>{" "}
-                    <span style={{ color: '#4b5563' }}>{alert.description}</span>
-                  </div>
-                ))
+                <>
+                  {visibleAlerts.map((alert) => (
+                    <div
+                      key={alert.id || `${alert.line}-${alert.title}`}
+                      style={{ fontSize: "13px", lineHeight: "1.4" }}
+                    >
+                      <span style={{ fontWeight: 700, color: "#9a3412" }}>
+                        [{alert.line}]
+                      </span>{" "}
+                      <span style={{ fontWeight: 600 }}>{alert.title}</span>
+                      {alert.description ? (
+                        <>
+                          {": "}
+                          <span style={{ color: "#4b5563" }}>
+                            {alert.description}
+                          </span>
+                        </>
+                      ) : null}
+                    </div>
+                  ))}
+                  {hiddenAlertCount > 0 ? (
+                    <Text size="sm" c="dimmed">
+                      {`And ${hiddenAlertCount} more current ${
+                        hiddenAlertCount === 1 ? "alert" : "alerts"
+                      }.`}
+                    </Text>
+                  ) : null}
+                </>
               )}
             </Stack>
           </Alert>

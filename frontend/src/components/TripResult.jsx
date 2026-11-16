@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import { useState } from "react";
+import { alertMatchesSegment } from "../utils/alertMatching";
 import {
   Alert,
   Badge,
@@ -90,23 +91,11 @@ export default function TripResult({
   };
 
   const getMatchingAlerts = (segment) => {
-    if (!alerts || alerts.length === 0) return [];
-    
-    const mode = (segment.transportType || segment.mode || "").toLowerCase();
-    const fromText = (segment.from || "").toLowerCase();
-    const toText = (segment.to || "").toLowerCase();
+    if (!alerts || alerts.length === 0) {
+      return [];
+    }
 
-    return alerts.filter((alert) => {
-      const alertLine = (alert.line || "").toLowerCase();
-      const alertTitle = (alert.title || "").toLowerCase();
-      const alertDesc = (alert.description || "").toLowerCase();
-      const lineMatch = alertLine && mode.includes(alertLine);
-      const stationMatch =
-        (fromText && (alertTitle.includes(fromText) || alertDesc.includes(fromText))) ||
-        (toText && (alertTitle.includes(toText) || alertDesc.includes(toText)));
-
-      return lineMatch || stationMatch;
-    });
+    return alerts.filter((alert) => alertMatchesSegment(alert, segment));
   };
 
   return (
