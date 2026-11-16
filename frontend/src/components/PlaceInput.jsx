@@ -12,12 +12,11 @@ export default function PlaceInput({
   style,
 }) {
   const [options, setOptions] = useState([]);
+  const trimmedValue = value.trim();
+  const suggestionData = trimmedValue.length < 2 ? [] : options;
 
   useEffect(() => {
-    const trimmedValue = value.trim();
-
     if (trimmedValue.length < 2) {
-      setOptions([]);
       return undefined;
     }
 
@@ -32,7 +31,7 @@ export default function PlaceInput({
     }, 300);
 
     return () => clearTimeout(timeoutId);
-  }, [value]);
+  }, [trimmedValue]);
 
   return (
     <Autocomplete
@@ -40,7 +39,7 @@ export default function PlaceInput({
       placeholder={placeholder}
       leftSection={leftSection}
       value={value}
-      data={options}
+      data={suggestionData}
       onChange={onChange}
       required={required}
       style={style}

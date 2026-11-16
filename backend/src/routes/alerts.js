@@ -2,96 +2,160 @@ import { Router } from "express";
 
 export const alertsRouter = Router();
 
-function classifyAlertType(title = "", description = "") {
-  const text = `${title} ${description}`.toLowerCase();
+const TTC_LIVE_ALERTS_URL = "https://alerts.ttc.ca/api/alerts/live-alerts";
 
-  if (text.includes("accident") || text.includes("collision") || text.includes("emergency") || text.includes("police")) {
-    return "accident"; 
+function classifyAlertType(effect = "", title = "", description = "") {
+  const text = `${effect} ${title} ${description}`.toLowerCase();
+
+  if (
+    text.includes("accident") ||
+    text.includes("collision") ||
+    text.includes("emergency") ||
+    text.includes("police")
+  ) {
+    return "accident";
   }
-  if (text.includes("congestion") || text.includes("traffic") || text.includes("delay") || text.includes("heavy volume")) {
-    return "congestion"; 
+
+  if (
+    text.includes("delay") ||
+    text.includes("congestion") ||
+    text.includes("traffic") ||
+    text.includes("reduced_service") ||
+    text.includes("significant_delays")
+  ) {
+    return "congestion";
   }
-  return "construction"; 
+
+  if (text.includes("accessibility") || text.includes("elevator")) {
+    return "accessibility";
+  }
+
+  return "construction";
 }
 
-alertsRouter.get("/", async (_req, res) => {
+function formatLineLabel(item) {
+  const route = String(item.route || "").trim();
+  const routeType = String(item.routeType || "").trim();
+
+  if (!route) {
+    return routeType || "TTC Notice";
+  }
+
+  if (routeType.toLowerCase() === "subway") {
+    return `Line ${route}`;
+  }
+
+  if (routeType.toLowerCase() === "streetcar") {
+    return `Streetcar ${route}`;
+  }
+
+  if (routeType.toLowerCase() === "bus") {
+    return `Bus ${route}`;
+  }
+
+  if (route.includes(",")) {
+    return `${routeType || "Routes"} ${route}`;
+  }
+
+  return routeType ? `${routeType} ${route}` : route;
+}
+
+function routeNumbersFrom(item) {
+  return String(item.route || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => /^\d+[A-Za-z]?$/.test(value));
+}
+
+function isCurrentlyActive(item) {
+  const groups = item.activePeriodGroup;
+
+  if (!Array.isArray(groups) || groups.length === 0) {
+    return true;
+  }
+
+  return groups.some((group) =>
+    String(group).toLowerCase().includes("current"),
+  );
+}
+
+function normalizeAlert(item, index) {
+  const title =
+    item.headerText ||
+    item.customHeaderText ||
+    item.title ||
+    item.effectDesc ||
+    "TTC service alert";
+  const description =
+    item.description ||
+    item.effectDesc ||
+    [item.stopStart, item.stopEnd].filter(Boolean).join(" → ") ||
+    "";
+
+  return {
+    id: String(item.id || `ttc-alert-${index}`),
+    type: classifyAlertType(item.effect, title, description),
+    line: formatLineLabel(item),
+    routeNumbers: routeNumbersFrom(item),
+    routeType: item.routeType || null,
+    stopStart: item.stopStart || null,
+    stopEnd: item.stopEnd || null,
+    severity: item.severity || item.effect || "warning",
+    effect: item.effect || null,
+    title,
+    description,
+    lastUpdated: item.lastUpdated || null,
+  };
+}
+
+function collectAlerts(payload) {
+  const collections = [
+    payload.routes,
+    payload.accessibility,
+    payload.siteWide,
+    payload.siteWideCustom,
+    payload.generalCustom,
+  ];
+
+  return collections
+    .flatMap((items) => (Array.isArray(items) ? items : []))
+    .filter(isCurrentlyActive)
+    .map(normalizeAlert);
+}
+
+alertsRouter.get("/", async (_request, response) => {
   try {
-    const response = await fetch(
-      "https://ckan0.cf.opendata.inter.prod-toronto.ca/dataset/ttc-service-alerts",
-      { signal: AbortSignal.timeout(5000) }
-    );
+    const upstream = await fetch(TTC_LIVE_ALERTS_URL, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "UnitedTransit/0.1.0 (mailto:unitedtransit.team@gmail.com)",
+      },
+      signal: AbortSignal.timeout(8000),
+    });
 
-    if (!response.ok) {
-      throw new Error("Failed to fetch from external transit data source.");
+    if (!upstream.ok) {
+      throw new Error(`TTC alerts returned status ${upstream.status}.`);
     }
 
-    const data = await response.json();
-    const rawAlerts = data.result?.records || data.result || [];
-    const formattedAlerts = Array.isArray(rawAlerts)
-      ? rawAlerts.map((item, index) => {
-          const title = item.title || item.headerText || item.route || "TTC Alert";
-          const description = item.description || item.descriptionText || item.description_text || "Service alert notice.";
-          
-          return {
-            id: item.id || `live-alert-${index}`,
-            type: classifyAlertType(title, description), 
-            line: item.route || item.line || "TTC Route Notice",
-            severity: item.severity || "warning",
-            title,
-            description,
-          };
-        })
-      : [];
+    const payload = await upstream.json();
+    const alerts = collectAlerts(payload);
 
-    if (formattedAlerts.length === 0) {
-      throw new Error("External data source returned empty array.");
-    }
-
-    res.json({
-      status: "success",
-      source: "Toronto Open Data / TTC Realtime",
-      alerts: formattedAlerts,
+    return response.json({
+      status: "ok",
+      source: "ttc-live",
+      live: true,
+      lastUpdated: payload.lastUpdated || null,
+      alerts,
     });
   } catch (error) {
-    console.warn("Live TTC alerts fetch warning, using enhanced fallback data:", error.message);
+    console.warn("Live TTC alerts fetch failed:", error.message);
 
-    res.json({
-      status: "success",
-      source: "TTC Official Fallback",
-      alerts: [
-        {
-          id: "ttc-fallback-1",
-          type: "construction",
-          line: "Line 1 Yonge-University",
-          severity: "warning",
-          title: "Scheduled Track Maintenance",
-          description: "Finch to Eglinton: Regular weekend speed restrictions in effect for infrastructure upgrades."
-        },
-        {
-          id: "ttc-fallback-2",
-          type: "accident",
-          line: "Line 2 Bloor-Danforth",
-          severity: "error",
-          title: "Station Emergency & Collision Incident",
-          description: "Emergency response team on-site at Kennedy Station. Expect major delays along Bloor line."
-        },
-        {
-          id: "ttc-fallback-3",
-          type: "congestion",
-          line: "Bus 939 Finch Express",
-          severity: "warning",
-          title: "Severe Road Traffic Congestion",
-          description: "Heavy vehicular traffic delay along Finch Avenue East near Seneca Newnham Campus."
-        },
-        {
-          id: "ttc-fallback-4",
-          type: "construction",
-          line: "Line 2 Bloor-Danforth",
-          severity: "info",
-          title: "Station Accessibility Improvements",
-          description: "Elevator construction ongoing at select stations. Wheel-trans alternate service details posted on-site."
-        }
-      ]
+    return response.status(503).json({
+      status: "error",
+      source: "unavailable",
+      live: false,
+      alerts: [],
+      message: "Live TTC alerts are temporarily unavailable.",
     });
   }
 });

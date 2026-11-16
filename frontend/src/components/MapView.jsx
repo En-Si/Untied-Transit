@@ -1,7 +1,8 @@
-import React, { useEffect, useState, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Tooltip, Polyline, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
+import { alertsForItinerary, findMatchingSegment } from '../utils/alertMatching';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -356,62 +357,56 @@ export default function MapView({ result, selectedOptionIndex = 0, alerts = [] }
     return () => { isMountedRef.current = false; };
   }, [result]);
 
-  const alertMarkers = React.useMemo(() => {
-    if (!alerts || alerts.length === 0) return [];
+  const alertMarkers = useMemo(() => {
+    if (!alerts?.length || !result) {
+      return [];
+    }
 
-    const currentItin = resolvedItineraries[selectedOptionIndex] || resolvedItineraries[0];
-    const routeLine = currentItin?.line || [];
-    const usedIndices = [];
+    const itineraries =
+      result.itineraries?.length > 0 ? result.itineraries : [result];
+    const currentItinerary =
+      itineraries[selectedOptionIndex] || itineraries[0] || result;
+    const segments = currentItinerary?.segments || currentItinerary?.legs || [];
+    const relevantAlerts = alertsForItinerary(alerts, currentItinerary);
 
-    return alerts.map((alert, index) => {
-      const alertText = `${alert.line || ''} ${alert.title || ''} ${alert.description || ''}`.toLowerCase();
-      let markerCoords = null;
+    return relevantAlerts
+      .map((alert, index) => {
+        const matchingSegment = findMatchingSegment(alert, segments);
+        const coordinates = Array.isArray(matchingSegment?.coordinates)
+          ? matchingSegment.coordinates.filter(
+              (point) =>
+                Array.isArray(point) &&
+                point.length === 2 &&
+                Number.isFinite(point[0]) &&
+                Number.isFinite(point[1]),
+            )
+          : [];
 
-      for (const [key, coords] of Object.entries(PRECISE_LANDMARKS)) {
-        if (alertText.includes(key)) {
-          markerCoords = [...coords];
-          break;
+        if (coordinates.length === 0) {
+          return null;
         }
-      }
 
-      if (routeLine.length > 0) {
-        if (!markerCoords) {
-          const step = Math.max(1, Math.floor(routeLine.length / (alerts.length + 1)));
-          let targetIndex = Math.min((index + 1) * step, routeLine.length - 2);
-          while (usedIndices.includes(targetIndex) && targetIndex < routeLine.length - 1) {
-            targetIndex++;
-          }
-          usedIndices.push(targetIndex);
-          markerCoords = [...routeLine[targetIndex]];
-        } else {
-          let closestPoint = routeLine[0];
-          let minDst = Infinity;
-          routeLine.forEach(pt => {
-            const dst = Math.pow(pt[0] - markerCoords[0], 2) + Math.pow(pt[1] - markerCoords[1], 2);
-            if (dst < minDst) {
-              minDst = dst;
-              closestPoint = pt;
-            }
-          });
-          markerCoords = [...closestPoint];
-        }
-      } else {
-        markerCoords = [43.7804, -79.4163];
-      }
+        const pointIndex = Math.min(
+          Math.floor(
+            ((index + 1) / (relevantAlerts.length + 1)) * (coordinates.length - 1),
+          ),
+          coordinates.length - 1,
+        );
 
-      markerCoords[0] += (index * 0.00005);
-      markerCoords[1] += (index * 0.00005);
-
-      return {
-        id: `dynamic-alert-${index}`,
-        coords: markerCoords,
-        type: alert.type || 'construction', 
-        line: alert.line || "TTC Service Notice",
-        title: alert.title || "Service Disruption",
-        description: alert.description || "Active road condition update."
-      };
-    });
-  }, [alerts, resolvedItineraries, selectedOptionIndex]);
+        return {
+          id: alert.id || `route-alert-${index}`,
+          coords: coordinates[pointIndex],
+          type: alert.type || "construction",
+          line: alert.line || "TTC Service Notice",
+          title: alert.title || "Service Disruption",
+          description:
+            alert.description ||
+            [alert.stopStart, alert.stopEnd].filter(Boolean).join(" → ") ||
+            "Active service update.",
+        };
+      })
+      .filter(Boolean);
+  }, [alerts, result, selectedOptionIndex]);
 
   if (!result) {
     return (
