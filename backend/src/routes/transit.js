@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { recordRouteRequest } from "../db/routeRequestLogRepository.js";
 import {
   geocodeStop,
   planRoute,
@@ -7,6 +8,37 @@ import {
 } from "../services/routingService.js";
 
 export const transitRouter = Router();
+
+// Write one diagnostic row per plan request once the response has been sent.
+// A logging failure is reported in the console but never changes the response.
+function logPlanRequest(request, response, next) {
+  const startedAt = performance.now();
+  let errorCode = null;
+
+  const originalJson = response.json.bind(response);
+  response.json = (body) => {
+    errorCode = body?.errorCode ?? null;
+    return originalJson(body);
+  };
+
+  response.on("finish", () => {
+    const record = request.app.locals.recordRouteRequest ?? recordRouteRequest;
+
+    Promise.resolve()
+      .then(() =>
+        record({
+          status: response.statusCode < 400 ? "success" : "error",
+          durationMs: performance.now() - startedAt,
+          errorCode,
+        }),
+      )
+      .catch((error) => {
+        console.warn("Could not write route request log:", error.message);
+      });
+  });
+
+  next();
+}
 
 transitRouter.get("/suggest", async (request, response) => {
   const query = request.query.q;
@@ -26,7 +58,7 @@ transitRouter.get("/suggest", async (request, response) => {
   }
 });
 
-transitRouter.post("/plan", async (request, response) => {
+transitRouter.post("/plan", logPlanRequest, async (request, response) => {
   const { startingLocation, finalDestination, stops, departureTime: requestedDepartureTime } = request.body ?? {};
 
   // Ensure both starting location and final destination are provided.
