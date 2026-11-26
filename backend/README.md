@@ -72,6 +72,21 @@ segments. Provider failures use stable error codes such as
 `LOCATION_NOT_FOUND`, `ROUTE_NOT_FOUND`, `ROUTING_TIMEOUT`, and
 `ROUTING_PROVIDER_ERROR`.
 
+### Route request logging
+
+Every `POST /api/transit/plan` request writes one diagnostic row to the
+`route_request_logs` table after the response is sent. Each row stores the
+request time, `status` (`success` or `error`), `duration_ms`, and `error_code`
+for failed requests. No locations or user data are stored. If the log cannot be
+written, the failure is printed as a warning and the user still receives the
+route result.
+
+Check the most recent requests:
+
+```sh
+psql "$DATABASE_URL" -c "SELECT id, requested_at, status, duration_ms, error_code FROM route_request_logs ORDER BY id DESC LIMIT 10;"
+```
+
 ## Trip persistence API
 
 `POST /api/trips` stores one trip and its ordered intermediate stops in a

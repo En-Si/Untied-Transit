@@ -8,8 +8,13 @@ import { pool } from "../src/db/pool.js";
 
 const originalFetch = globalThis.fetch;
 
+// Keep these tests independent of PostgreSQL; logging has its own tests below.
+const noopRouteLogger = async () => {};
+app.locals.recordRouteRequest = noopRouteLogger;
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  app.locals.recordRouteRequest = noopRouteLogger;
 });
 
 after(async () => {
@@ -449,4 +454,91 @@ it("returns location suggestions", async () => {
     },
   ]);
 });
+});
+describe("route request logging", () => {
+  // The log is written after the response is sent, so wait one tick.
+  const nextTick = () => new Promise((resolve) => setImmediate(resolve));
+
+  it("records a success row for a planned route", async () => {
+    const logged = [];
+    app.locals.recordRouteRequest = async (entry) => {
+      logged.push(entry);
+    };
+
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("/v5/plan")) {
+        return jsonResponse({
+          itineraries: [
+            {
+              duration: 1800,
+              legs: [
+                {
+                  mode: "BUS",
+                  from: { name: "START" },
+                  to: { name: "END" },
+                  duration: 1800,
+                  startTime: "2026-09-28T14:00:00Z",
+                  endTime: "2026-09-28T14:30:00Z",
+                  routeShortName: "39",
+                },
+              ],
+            },
+          ],
+        });
+      }
+
+      return jsonResponse([
+        { id: "place", name: "Place", lat: 43.7, lon: -79.4 },
+      ]);
+    };
+
+    const response = await request(app).post("/api/transit/plan").send({
+      startingLocation: "Seneca Newnham",
+      finalDestination: "Union Station",
+      stops: [],
+    });
+
+    await nextTick();
+
+    assert.equal(response.status, 200);
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].status, "success");
+    assert.equal(logged[0].errorCode, null);
+    assert.ok(logged[0].durationMs >= 0);
+  });
+
+  it("records an error row with the error code", async () => {
+    const logged = [];
+    app.locals.recordRouteRequest = async (entry) => {
+      logged.push(entry);
+    };
+
+    const response = await request(app).post("/api/transit/plan").send({
+      startingLocation: " ",
+      finalDestination: "Union Station",
+    });
+
+    await nextTick();
+
+    assert.equal(response.status, 400);
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].status, "error");
+    assert.equal(logged[0].errorCode, "INVALID_REQUEST");
+  });
+
+  it("still answers the user when the log cannot be written", async () => {
+    app.locals.recordRouteRequest = async () => {
+      throw new Error("database unavailable");
+    };
+
+    const response = await request(app).post("/api/transit/plan").send({
+      startingLocation: " ",
+      finalDestination: "Union Station",
+    });
+
+    await nextTick();
+
+    assert.equal(response.status, 400);
+    assert.equal(response.body.errorCode, "INVALID_REQUEST");
+  });
 });
